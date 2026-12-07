@@ -38,6 +38,8 @@ INT32_MAX = (1 << 31) - 1
 SOF_EXP_MAX_ABS = 7.8
 MAX_TLV_PAYLOAD_BYTES = 1024
 SOF_ABI_VERSION = 0x0301A000
+TPLG_MAGIC = 0x41536F43
+TPLG_TYPE_DAPM_WIDGET = 5
 
 FALLBACK_BAND20_HZ = (
     47,
@@ -1149,9 +1151,82 @@ def patch_tplg_conf(
     return text, orig_scale_count
 
 
+def extract_tplg_structure(tplg_path: Path) -> tuple[list[tuple[int, int, int]], dict[str, int]]:
+    """Parse binary ALSA topology headers to preserve (type, index, count) blocks and widget indexes."""
+    data = tplg_path.read_bytes()
+    pos = 0
+    blocks: list[tuple[int, int, int]] = []
+    widget_idx: dict[str, int] = {}
+    while pos + 36 <= len(data):
+        magic, _abi, _ver, typ, size, _vtype, psize, idx, count = struct.unpack_from("<IIIIIIIII", data, pos)
+        if magic != TPLG_MAGIC:
+            raise ValueError(f"Invalid topology header magic {hex(magic)} at offset {pos} in {tplg_path}")
+        if size < 36 or pos + size + psize > len(data):
+            raise ValueError(f"Corrupt topology header bounds at offset {pos} in {tplg_path}")
+        blocks.append((typ, idx, count))
+        if typ == TPLG_TYPE_DAPM_WIDGET:
+            wpos = pos + size
+            wend = wpos + psize
+            for _ in range(count):
+                wsize, _wid = struct.unpack_from("<II", data, wpos)
+                wname = data[wpos + 8 : wpos + 52].split(b"\x00", 1)[0].decode("utf-8")
+                num_kcontrols, priv_size = struct.unpack_from("<II", data, wpos + wsize - 8)
+                widget_idx[wname] = idx
+                wpos += wsize + priv_size
+                for _ in range(num_kcontrols):
+                    hdr_size = struct.unpack_from("<I", data, wpos)[0]
+                    ctrl_size = struct.unpack_from("<I", data, wpos + hdr_size)[0]
+                    ctrl_priv = struct.unpack_from("<I", data, wpos + ctrl_size - 4)[0]
+                    wpos += ctrl_size + ctrl_priv
+            if wpos != wend:
+                raise AssertionError(f"Widget block end mismatch in pipeline index {idx}: {wpos} != {wend}")
+        pos += size + psize
+    if pos != len(data):
+        raise AssertionError(f"Trailing bytes after topology blocks in {tplg_path}: {pos} != {len(data)}")
+    return blocks, widget_idx
+
+
+def inject_widget_indexes(conf_text: str, widget_idx: dict[str, int]) -> str:
+    """Restore per-widget `index <pipeline_id>` attributes stripped by `alsatplg -d`."""
+    m = re.search(r"^SectionWidget \{\n(.*?)\n\}", conf_text, flags=re.DOTALL | re.MULTILINE)
+    if not m:
+        raise ValueError("Missing SectionWidget block in decompiled topology conf")
+
+    injected_count = 0
+    seen_names: set[str] = set()
+
+    def _add_idx(match: re.Match[str]) -> str:
+        nonlocal injected_count
+        wname = match.group(1)
+        if wname not in widget_idx:
+            raise ValueError(f"Widget '{wname}' missing from expected binary pipeline index map")
+        seen_names.add(wname)
+        injected_count += 1
+        return f"\t'{wname}' {{\n\t\tindex {widget_idx[wname]}\n"
+
+    new_body = re.sub(r"^\t'([^']+)' \{\n", _add_idx, m.group(1), flags=re.MULTILINE)
+    if injected_count != len(widget_idx) or seen_names != set(widget_idx.keys()):
+        raise ValueError(
+            f"Widget index injection mismatch: injected={injected_count}, expected={len(widget_idx)}"
+        )
+    return conf_text[: m.start(1)] + new_body + conf_text[m.end(1) :]
+
+
 def verify_compiled_tplg(
-    tplg_path: Path, iir_blob: bytes, music_blob: bytes, reg_blob: bytes, orig_scale_count: int
+    tplg_path: Path,
+    iir_blob: bytes,
+    music_blob: bytes,
+    reg_blob: bytes,
+    orig_scale_count: int,
+    expected_blocks: list[tuple[int, int, int]],
+    expected_widget_idx: dict[str, int],
 ) -> tuple[dict[str, object], dict[str, object]]:
+    out_blocks, out_widget_idx = extract_tplg_structure(tplg_path)
+    if out_blocks != expected_blocks:
+        raise AssertionError(f"Topology binary block mismatch:\n  expected={expected_blocks}\n  got={out_blocks}")
+    if out_widget_idx != expected_widget_idx:
+        raise AssertionError("Widget pipeline index mismatch after alsatplg recompile")
+
     with tempfile.TemporaryDirectory() as tmpdir:
         decompiled = Path(tmpdir) / "roundtrip.conf"
         subprocess.run(
@@ -1222,6 +1297,15 @@ def main() -> int:
     music_blob = build_music_mbdrc_blob(cal)
     reg_blob = build_regulator_mbdrc_blob(cal, preamp_db)
 
+    base_blocks, base_widget_idx = extract_tplg_structure(args.base_tplg)
+    if "eqfir.2.1" not in base_widget_idx or "drc.2.1" not in base_widget_idx:
+        raise ValueError("Expected 'eqfir.2.1' and 'drc.2.1' in base topology widgets")
+    expected_widget_idx = dict(base_widget_idx)
+    eqfir_idx = expected_widget_idx.pop("eqfir.2.1")
+    drc_idx = expected_widget_idx.pop("drc.2.1")
+    expected_widget_idx["multiband_drc.2.1"] = eqfir_idx
+    expected_widget_idx["multiband_drc.2.2"] = drc_idx
+
     with tempfile.TemporaryDirectory() as tmpdir:
         base_conf = Path(tmpdir) / "base.conf"
         patched_conf = Path(tmpdir) / "patched.conf"
@@ -1234,6 +1318,7 @@ def main() -> int:
         patched_text, orig_scale_count = patch_tplg_conf(
             base_conf.read_text(encoding="utf-8"), iir_blob, music_blob, reg_blob
         )
+        patched_text = inject_widget_indexes(patched_text, expected_widget_idx)
         patched_conf.write_text(patched_text, encoding="utf-8")
         args.out_tplg.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(
@@ -1245,7 +1330,13 @@ def main() -> int:
 
     if not args.no_verify:
         music_sum, reg_sum = verify_compiled_tplg(
-            args.out_tplg, iir_blob, music_blob, reg_blob, orig_scale_count
+            args.out_tplg,
+            iir_blob,
+            music_blob,
+            reg_blob,
+            orig_scale_count,
+            base_blocks,
+            expected_widget_idx,
         )
         print(
             f"speaker-tune-sof-tplg: {args.out_tplg} | IIR={len(iir_blob)}B (preamp={preamp_db:+.2f} dB, RMSE={iir_rmse:.4f} dB) | "
