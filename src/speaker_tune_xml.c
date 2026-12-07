@@ -242,6 +242,9 @@ static void handle_tuning_cp(XmlParseCtx *ctx, const char *name, const char **at
         pt->surr_boost_db = (float)iv / XML_DB_SCALE;
     } else if (strcmp(name, "volmax-boost") == 0) {
         pt->volmax_boost_db = (float)iv / XML_DB_SCALE;
+    } else if (strcmp(name, "regulator-relaxation-amount") == 0) {
+        float v = (float)iv / XML_DB_SCALE;
+        pt->reg_relaxation_db = (v < 0.0f) ? 0.0f : ((v > 12.0f) ? 12.0f : v);
     }
 }
 

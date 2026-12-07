@@ -418,7 +418,7 @@ static EffectiveConfig resolve_config(const SpeakerTuneInstance *st) {
         .de_amount = p->de_amount,
         .surr_en = p->surr_enable,
         .surr_boost_db = p->surr_boost_db,
-        .reg_en = p->reg_enable,
+        .reg_en = (!hw_offload && p->reg_enable),
         .hw_offload = hw_offload,
         .ao_en = (!hw_offload && p->ao_enable),
         .mbc_en = (!hw_offload && p->mbc_enable && p->mbc_group_count > 0),
@@ -516,7 +516,7 @@ static void process_stft_hop(SpeakerTuneInstance *st, const EffectiveConfig *cfg
             float alpha = (l_in_db > st->vl_env_db) ? st->a_vl_att : st->a_vl_rel;
             st->vl_env_db += alpha * (l_in_db - st->vl_env_db);
             float tgt_gain = (cfg->vl_amount / 10.0f) * (cfg->vl_target_db - st->vl_env_db);
-            tgt_gain = clampf(tgt_gain, -12.0f, 10.0f);
+            tgt_gain = clampf(tgt_gain, -6.0f, 10.0f);
             st->vl_gain_db += alpha * (tgt_gain - st->vl_gain_db);
 
             float rem_delta = clampf((st->vl_env_db + st->vl_gain_db) - cfg->vl_target_db,
@@ -558,7 +558,7 @@ static void process_stft_hop(SpeakerTuneInstance *st, const EffectiveConfig *cfg
     if (cfg->ieq_en && cfg->ieq_amount > 0.0f) {
         if (gate_open) {
             float cur_db[ST_NUM_BAND20];
-            float sum_cur = 0.0f;
+            float max_env = -120.0f;
             for (int b = 0; b < ST_NUM_BAND20; ++b) {
                 float psd = e_tot[b] * g_band_inv_bins[b] * inv_n2;
                 cur_db[b] = LN_TO_DB10 * logf(psd + EPS_PWR);
@@ -567,25 +567,51 @@ static void process_stft_hop(SpeakerTuneInstance *st, const EffectiveConfig *cfg
                 } else {
                     st->ieq_env_db[b] += st->a_ieq_env * (cur_db[b] - st->ieq_env_db[b]);
                 }
-                sum_cur += st->ieq_env_db[b];
+                if (st->ieq_env_db[b] > max_env) {
+                    max_env = st->ieq_env_db[b];
+                }
             }
             st->ieq_init = 1;
-            float mean_env = sum_cur / (float)ST_NUM_BAND20;
-            float raw_corr[ST_NUM_BAND20];
-            float sum_corr = 0.0f;
-            const float amt_scale = cfg->ieq_amount / 16.0f;
-            const float *target = st->cal.ieq_curves[cfg->ieq_curve_idx];
+
+            const float active_floor = fmaxf(max_env - 36.0f, NOISE_GATE_DB - 15.0f);
+            int active[ST_NUM_BAND20];
+            int active_count = 0;
+            float sum_cur = 0.0f;
             for (int b = 0; b < ST_NUM_BAND20; ++b) {
-                float rel = st->ieq_env_db[b] - mean_env;
-                st->ieq_rel_est[b] = rel;
-                float g_db = clampf(amt_scale * (target[b] - rel), -6.0f, 6.0f);
-                raw_corr[b] = g_db;
-                sum_corr += g_db;
+                active[b] = (st->ieq_env_db[b] >= active_floor);
+                if (active[b]) {
+                    sum_cur += st->ieq_env_db[b];
+                    active_count++;
+                }
             }
-            float mean_corr = sum_corr / (float)ST_NUM_BAND20;
-            for (int b = 0; b < ST_NUM_BAND20; ++b) {
-                float tgt = clampf(raw_corr[b] - mean_corr, -6.0f, 6.0f);
-                st->ieq_gain_db[b] += st->a_ieq_gain * (tgt - st->ieq_gain_db[b]);
+
+            if (active_count > 0) {
+                float mean_env = sum_cur / (float)active_count;
+                float raw_corr[ST_NUM_BAND20];
+                float sum_corr = 0.0f;
+                const float amt_scale = cfg->ieq_amount / 16.0f;
+                const float *target = st->cal.ieq_curves[cfg->ieq_curve_idx];
+                for (int b = 0; b < ST_NUM_BAND20; ++b) {
+                    if (active[b]) {
+                        float rel = st->ieq_env_db[b] - mean_env;
+                        st->ieq_rel_est[b] = rel;
+                        float g_db = clampf(amt_scale * (target[b] - rel), -6.0f, 6.0f);
+                        raw_corr[b] = g_db;
+                        sum_corr += g_db;
+                    } else {
+                        st->ieq_rel_est[b] = 0.0f;
+                        raw_corr[b] = 0.0f;
+                    }
+                }
+                float mean_corr = sum_corr / (float)active_count;
+                for (int b = 0; b < ST_NUM_BAND20; ++b) {
+                    float tgt = active[b] ? clampf(raw_corr[b] - mean_corr, -6.0f, 6.0f) : 0.0f;
+                    st->ieq_gain_db[b] += st->a_ieq_gain * (tgt - st->ieq_gain_db[b]);
+                }
+            } else {
+                for (int b = 0; b < ST_NUM_BAND20; ++b) {
+                    st->ieq_gain_db[b] += st->a_ieq_gain * (0.0f - st->ieq_gain_db[b]);
+                }
             }
         } else {
             for (int b = 0; b < ST_NUM_BAND20; ++b) {
@@ -795,7 +821,7 @@ static void process_stft_hop(SpeakerTuneInstance *st, const EffectiveConfig *cfg
             const float volmax_lin = expf(cfg->volmax_boost_db * DB_TO_LN);
             for (int g = 0; g < gc; ++g) {
                 const SpeakerTuneMbcGroup *mg = &prof->mbc_groups[g];
-                float p_pk = fmaxf(grp_el[g], grp_er[g]) * (4.0f * inv_n2);
+                float p_pk = fmaxf(grp_el[g], grp_er[g]) * (2.0f * inv_n2);
                 float lvl_db = LN_TO_DB10 * logf(p_pk + EPS_PWR);
                 float ratio = fmaxf(1.0f, mg->ratio);
                 float slope = 1.0f - (1.0f / ratio);
@@ -868,8 +894,8 @@ static void process_stft_hop(SpeakerTuneInstance *st, const EffectiveConfig *cfg
         float gr_raw[ST_NUM_BAND20];
         float gr_min_coupled = 0.0f;
         for (int b = 0; b < ST_NUM_BAND20; ++b) {
-            float l_db_l = LN_TO_DB10 * logf(e_rl[b] * (4.0f * inv_n2) + EPS_PWR);
-            float l_db_r = LN_TO_DB10 * logf(e_rr[b] * (4.0f * inv_n2) + EPS_PWR);
+            float l_db_l = LN_TO_DB10 * logf(e_rl[b] * (2.0f * inv_n2) + EPS_PWR);
+            float l_db_r = LN_TO_DB10 * logf(e_rr[b] * (2.0f * inv_n2) + EPS_PWR);
             if (cfg->hw_offload) {
                 /* Predict speaker excitation downstream of hardware EQIIR(AO) + VolMax */
                 float ao_l_off = prof->ao_enable ? prof->ao_db_l[b] : 0.0f;
@@ -879,7 +905,7 @@ static void process_stft_hop(SpeakerTuneInstance *st, const EffectiveConfig *cfg
             }
             float l_spk = fmaxf(l_db_l, l_db_r);
             float th_hi = prof->reg_th_high_db[b];
-            float th_lo = prof->reg_th_low_db[b];
+            float th_lo = fminf(th_hi, prof->reg_th_low_db[b] + prof->reg_relaxation_db);
             float knee = th_hi - th_lo;
             float gr = 0.0f;
             if (knee < 1e-3f) {
@@ -980,8 +1006,8 @@ static LADSPA_Handle st_instantiate(const LADSPA_Descriptor *descriptor,
     float dt_hop = (float)ST_FFT_HOP / fs;
     float dt_smp = 1.0f / fs;
 
-    st->a_vl_att = time_coeff(dt_hop, 0.060f);
-    st->a_vl_rel = time_coeff(dt_hop, 0.500f);
+    st->a_vl_att = time_coeff(dt_hop, 0.250f);
+    st->a_vl_rel = time_coeff(dt_hop, 0.800f);
     st->a_vl_gate_rel = time_coeff(dt_hop, 0.250f);
     st->a_ieq_env = time_coeff(dt_hop, 0.400f);
     st->a_ieq_gain = time_coeff(dt_hop, 0.200f);

@@ -661,7 +661,7 @@ def build_mbdrc_tlv_payload(
     return abi_hdr + body
 
 
-def build_music_mbdrc_blob(cal: XmlCalibration) -> bytes:
+def build_music_mbdrc_blob(cal: XmlCalibration, preamp_db: float = 0.0) -> bytes:
     """Build Stage 1 Music MBC blob supporting 0..4 XML MBC groups safely (1..3 SOF bands)."""
     raw_groups = list(cal.music_mbc_groups)
     if not raw_groups:
@@ -702,7 +702,7 @@ def build_music_mbdrc_blob(cal: XmlCalibration) -> bytes:
     bands = tuple(
         MbDrcBandSpec(
             name=f"music-band{idx}",
-            threshold_db=float(g["threshold_db"]),
+            threshold_db=max(-60.0, float(g["threshold_db"]) + preamp_db),
             knee_db=6.0,
             ratio=float(g["ratio"]),
             attack_s=float(g["attack_s"]),
@@ -747,7 +747,7 @@ def build_regulator_mbdrc_blob(cal: XmlCalibration, preamp_db: float) -> bytes:
             knee_db=knee,
             ratio=ratio,
             attack_s=0.003,
-            release_s=0.25,
+            release_s=0.10,
             makeup_db=makeup,
         )
         for name, ceil, ratio, knee in band_specs
@@ -1294,7 +1294,7 @@ def main() -> int:
         music_profile=args.music_profile,
     )
     iir_blob, preamp_db, iir_rmse = fit_ao_iir_payload(cal)
-    music_blob = build_music_mbdrc_blob(cal)
+    music_blob = build_music_mbdrc_blob(cal, preamp_db)
     reg_blob = build_regulator_mbdrc_blob(cal, preamp_db)
 
     base_blocks, base_widget_idx = extract_tplg_structure(args.base_tplg)

@@ -37,6 +37,7 @@ typedef struct {
     int reg_isolated[ST_NUM_BAND20];
     float reg_timbre_pres;
     float reg_slope;
+    float reg_relaxation_db;
     int mbc_enable;
     int mbc_group_count;
     SpeakerTuneMbcGroup mbc_groups[ST_MAX_MBC_GROUPS];

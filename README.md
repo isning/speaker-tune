@@ -13,7 +13,7 @@ Device-independent Linux audio enhancement and speaker protection LADSPA plugin 
   6. 20-band C1 soft-knee Multiband Regulator with timbre preservation + `-0.20 dBFS` safety limiter
 - **Optional SOF4 IPC4 Hardware Offload (`hardwareOffload.enable = true`)**:
   - `speaker-tune-sof-tplg` patches SOF topology `pipeline.2` into 10-biquad `eqiir.2.1`, Stage 1 Music `multiband_drc.2.1`, and Stage 2 3-band LR4 safety `multiband_drc.2.2`.
-  - PipeWire automatically switches to downstream excitation sidechain prediction without double-applying EQ or MBC.
+  - When `Hardware Offload == 1`, PipeWire skips redundant software Audio Optimizer, MBC, and default Regulator stages (offloaded to SOF `eqiir` + `multiband_drc`), while preserving manual `Regulator Enable = 1` override with downstream excitation sidechain prediction.
 - **Multi-endpoint & Regex Support**: configure speakers and headphones independently with role-specific XMLs, profile defaults, and `~regex` PipeWire `node.name` matching.
 
 ## NixOS Flake Integration

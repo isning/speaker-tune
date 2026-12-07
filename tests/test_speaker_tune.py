@@ -172,7 +172,7 @@ SYNTH_XML_B = """<?xml version="1.0" encoding="utf-8"?>
       <tuning-vlldp>
         <audio-optimizer-enable value="1"/>
         <audio-optimizer-bands>
-          <ch_00 value="-64, -64, -64, -48, -32, -16, 0, 0, 0, 0, 32, 48, 64, 80, 96, 96, 96, 96, 96, 96"/>
+          <ch_00 value="64, 64, 64, 48, 32, 16, 0, 0, 0, 0, -32, -48, -64, -80, -96, -96, -96, -96, -96, -96"/>
         </audio-optimizer-bands>
         <regulator-speaker-dist-enable value="0"/>
         <mb-compressor-enable value="0"/>
@@ -414,6 +414,20 @@ def verify_dsp_suite(lib: ctypes.CDLL, xml_path: Path, is_synth_a: bool) -> None
         out_tilt = tone_db(ieq_l[-16384:], 141.0) - tone_db(ieq_l[-16384:], 9000.0)
         assert (out_tilt - in_tilt) > 1.0, f"IEQ failed to correct extreme spectral tilt: delta={out_tilt - in_tilt:+.2f} dB"
 
+        # Band-limited IEQ neutrality: dense 47..2578 Hz passband (silent >= 3 kHz)
+        # Use anti-coherent stereo (L = -R) so Mid=0 keeps Dialog Enhancer inactive and isolates IEQ
+        bl_sig = [0.0] * n_long
+        two_pi_n_fs = 2.0 * math.pi / FS
+        for k in range(1, 56):
+            w_k = k * (48000.0 / 1024.0) * two_pi_n_fs
+            ph_k = 0.618 * k
+            for i in range(n_long):
+                bl_sig[i] += 0.015 * math.sin(w_k * i + ph_k)
+        set_ctrl(runner, profile=ieq_prof, vl=0, virt=0, reg=0, hw=1)
+        bl_out, _ = runner.process(bl_sig, [-v for v in bl_sig])
+        bl_shift = abs(rms_db(bl_out[-16384:]) - rms_db(bl_sig[-16384:]))
+        assert bl_shift < 1.5, f"Band-limited IEQ shifted active-band level by {bl_shift:.2f} dB"
+
         # Dialog Enhancer: coherent L=R 1200 Hz speech vs anti-coherent L!=R with weaker mid
         de_prof = int(feat["de_prof"])
         assert de_prof > 0, f"Expected an active Dialog Enhancer profile in {xml_path}"
@@ -452,6 +466,16 @@ def verify_dsp_suite(lib: ctypes.CDLL, xml_path: Path, is_synth_a: bool) -> None
         mid_probe_delta = tone_db(mid_out[-16384:], 2000.0) - tone_db(mid_hot[-16384:], 2000.0)
         assert mid_probe_delta < sub_probe_delta - 1.0, (
             f"Regulator isolated vs coupled check failed: sub_probe={sub_probe_delta:+.2f} dB, mid_probe={mid_probe_delta:+.2f} dB"
+        )
+
+        # HW offload (hw=1, reg=-1) must avoid double Regulator compared with reg=0
+        set_ctrl(runner, profile=1, vl=0, virt=0, reg=-1, hw=1)
+        hw_reg_auto, _ = runner.process(mid_hot, mid_hot)
+        set_ctrl(runner, profile=1, vl=0, virt=0, reg=0, hw=1)
+        hw_reg_off, _ = runner.process(mid_hot, mid_hot)
+        dup_reg_delta = abs(tone_db(hw_reg_auto[-16384:], 2000.0) - tone_db(hw_reg_off[-16384:], 2000.0))
+        assert dup_reg_delta < 0.05, (
+            f"Expected hw=1 reg=-1 to skip SW Regulator (delta vs reg=0: {dup_reg_delta:.4f} dB)"
         )
 
         # 7. Software mode (hw_offload=0): AO EQ + Music MBC + VolMax
@@ -542,12 +566,47 @@ def verify_decoupling_and_descriptors(lib: ctypes.CDLL) -> None:
         rb = PluginRunner(lib, 0)
         set_ctrl(rb, profile=1, vl=0, virt=0, reg=0, hw=0)
         out_bl, _ = rb.process(probe, probe)
+        # With hw=1 and reg=-1 when all CPU stages are disabled, output is bit-exact pass-through
+        set_ctrl(rb, profile=1, vl=-1, virt=-1, reg=-1, hw=1)
+        pass_in = [ctypes.c_float(v).value for v in sine(1000.0, 0.25, 2048)]
+        pass_l, pass_r = rb.process(pass_in, pass_in)
+        pass_err = max(max(abs(a - b) for a, b in zip(pass_l, pass_in)), max(abs(a - b) for a, b in zip(pass_r, pass_in)))
+        assert pass_err == 0.0, f"hw=1 with disabled CPU stages not bit-exact: max_err={pass_err}"
         rb.close()
         os.environ.pop("SPEAKER_TUNE_SPEAKER_XML", None)
 
         tilt_a = tone_db(out_al[-16384:], 7125.0) - tone_db(out_al[-16384:], 150.0)
         tilt_b = tone_db(out_bl[-16384:], 7125.0) - tone_db(out_bl[-16384:], 150.0)
         assert abs(tilt_b - tilt_a) > 4.0, f"Runtime XML swap did not change EQ response ({tilt_a:.2f} vs {tilt_b:.2f})"
+
+        # Regulator relaxation XML parsing & soft-knee relaxation check
+        p_relax = Path(td) / "a_relax.xml"
+        p_relax.write_text(
+            SYNTH_XML_A.replace(
+                '<volmax-boost value="96"/>\n      </tuning-cp>',
+                '<volmax-boost value="96"/>\n        <regulator-relaxation-amount value="96"/>\n      </tuning-cp>',
+                1,
+            ),
+            encoding="utf-8",
+        )
+        mid_tone = sine(1000.0, (10.0 ** (-6.0 / 20.0)) * math.sqrt(2.0), FS)
+        mid_anti = [-v for v in mid_tone]
+        os.environ["SPEAKER_TUNE_SPEAKER_XML"] = str(p_a)
+        rr_base = PluginRunner(lib, 0)
+        set_ctrl(rr_base, profile=1, vl=0, virt=0, reg=1, hw=1)
+        rr_base_l, _ = rr_base.process(mid_tone, mid_anti)
+        rr_base.close()
+
+        os.environ["SPEAKER_TUNE_SPEAKER_XML"] = str(p_relax)
+        rr_rel = PluginRunner(lib, 0)
+        set_ctrl(rr_rel, profile=1, vl=0, virt=0, reg=1, hw=1)
+        rr_rel_l, _ = rr_rel.process(mid_tone, mid_anti)
+        rr_rel.close()
+        os.environ.pop("SPEAKER_TUNE_SPEAKER_XML", None)
+        relax_gain_diff = rms_db(rr_rel_l[-16384:]) - rms_db(rr_base_l[-16384:])
+        assert relax_gain_diff > 0.3, (
+            f"Expected regulator-relaxation-amount to reduce soft-knee compression > +0.3 dB, got {relax_gain_diff:+.2f} dB"
+        )
 
         # Headphone role
         os.environ["SPEAKER_TUNE_HEADPHONE_XML"] = str(p_a)
