@@ -1,0 +1,8 @@
+/build/
+/dist/
+/result
+/result-*
+__pycache__/
+*.py[cod]
+*.o
+*.so
