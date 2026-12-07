@@ -43,11 +43,21 @@ def _normalize_endpoint_entry(raw: object) -> dict[str, object]:
         "filter_name": "speaker_tune",
         "role": "internal_speaker",
         "hardware_offload": False,
-        "alsa_card": "sofhdadsp",
+        "alsa_card": "",
     }
     if isinstance(raw, dict):
         entry.update(raw)
     return entry
+
+
+def resolve_alsa_controls(ep_cfg: dict[str, object]) -> tuple[str, str, str]:
+    raw = ep_cfg.get("alsa_controls")
+    ac = raw if isinstance(raw, dict) else {}
+    return (
+        str(ac.get("iir_bytes") or CTRL_IIR_BYTES),
+        str(ac.get("reg_switch") or CTRL_REG_SWITCH),
+        str(ac.get("music_switch") or CTRL_MUSIC_SWITCH),
+    )
 
 
 def load_ctl_config() -> tuple[str | None, dict[str, dict[str, object]]]:
@@ -98,6 +108,8 @@ def select_endpoint(
 
 def resolve_alsa_card(card_spec: object) -> int:
     text = str(card_spec).strip()
+    if not text:
+        raise RuntimeError("ALSA card not specified; set hardwareOffload.alsaCard or pass --card")
     if text.isdigit():
         return int(text)
     cards_path = Path("/proc/asound/cards")
@@ -105,8 +117,8 @@ def resolve_alsa_card(card_spec: object) -> int:
         for line in cards_path.read_text(encoding="utf-8", errors="ignore").splitlines():
             m = re.match(r"^\s*(\d+)\s+\[([^\]]+)\]:(.*)$", line)
             if m:
-                idx, cid, rest = int(m.group(1)), m.group(2).strip(), m.group(3)
-                if cid == text or text in line or (not text and "sof-hda-dsp" in rest):
+                idx, cid = int(m.group(1)), m.group(2).strip()
+                if cid == text or text in line:
                     return idx
     raise RuntimeError(f"Could not find ALSA card matching '{text}'")
 
@@ -218,12 +230,17 @@ def profile_cache_path(endpoint_key: str) -> Path:
     return state_dir / f"saved-profile-{safe_key}.txt"
 
 
-def sync_hardware_offload(card: int, profile_idx: int) -> list[str]:
+def sync_hardware_offload(
+    card: int,
+    profile_idx: int,
+    alsa_controls: tuple[str, str, str] = (CTRL_IIR_BYTES, CTRL_REG_SWITCH, CTRL_MUSIC_SWITCH),
+) -> list[str]:
+    iir_ctrl, reg_ctrl, music_ctrl = alsa_controls
     numids = list_card_numids(card)
     notes: list[str] = []
     enable = profile_idx != 0
 
-    iir_numid = numids.get(CTRL_IIR_BYTES)
+    iir_numid = numids.get(iir_ctrl)
     if iir_numid is not None:
         cache_file = state_cache_path(card)
         cur_iir = read_tlv_payload(card, iir_numid)
@@ -240,12 +257,12 @@ def sync_hardware_offload(card: int, profile_idx: int) -> list[str]:
                 write_tlv_payload(card, iir_numid, STOCK_BYPASS_IIR_PAYLOAD)
             notes.append("IIR=bypass(120B)")
 
-    if CTRL_REG_SWITCH in numids:
-        write_switch(card, CTRL_REG_SWITCH, enable)
+    if reg_ctrl in numids:
+        write_switch(card, reg_ctrl, enable)
         notes.append(f"Reg={'on' if enable else 'off'}")
-    if CTRL_MUSIC_SWITCH in numids:
+    if music_ctrl in numids:
         music_en = profile_idx == 3
-        write_switch(card, CTRL_MUSIC_SWITCH, music_en)
+        write_switch(card, music_ctrl, music_en)
         notes.append(f"Music={'on' if music_en else 'off'}")
     return notes
 
@@ -308,6 +325,8 @@ def main() -> int:
         node_target = str(args.node if args.node is not None else ep_cfg["node_target"])
         filter_name = str(args.filter_name if args.filter_name is not None else ep_cfg["filter_name"])
         alsa_card = str(args.card if args.card is not None else ep_cfg["alsa_card"])
+        alsa_controls = resolve_alsa_controls(ep_cfg)
+        iir_ctrl, reg_ctrl, music_ctrl = alsa_controls
         hardware_offload = bool(
             args.hardware_offload if args.hardware_offload is not None else ep_cfg["hardware_offload"]
         )
@@ -338,13 +357,13 @@ def main() -> int:
             )
             if hardware_offload:
                 card = resolve_alsa_card(alsa_card)
-                reg_sw = read_switch(card, CTRL_REG_SWITCH)
-                mus_sw = read_switch(card, CTRL_MUSIC_SWITCH)
+                reg_sw = read_switch(card, reg_ctrl)
+                mus_sw = read_switch(card, music_ctrl)
                 numids = list_card_numids(card)
                 iir_len = None
-                if CTRL_IIR_BYTES in numids:
+                if iir_ctrl in numids:
                     try:
-                        iir_bytes = read_tlv_payload(card, numids[CTRL_IIR_BYTES])
+                        iir_bytes = read_tlv_payload(card, numids[iir_ctrl])
                         iir_len = f"{len(iir_bytes)}B ({'bypass' if iir_bytes == STOCK_BYPASS_IIR_PAYLOAD else 'active'})"
                     except OSError as exc:
                         iir_len = f"unreadable ({exc})"
@@ -357,7 +376,7 @@ def main() -> int:
             hw_notes: list[str] = []
             if hardware_offload:
                 card = resolve_alsa_card(alsa_card)
-                hw_notes = sync_hardware_offload(card, p_idx)
+                hw_notes = sync_hardware_offload(card, p_idx, alsa_controls)
             suffix = f" [HW: {', '.join(hw_notes)}]" if hw_notes else ""
             print(f"speaker-tune profile -> {PROFILES[p_idx]} ({p_idx}) on node {node_id}{suffix}")
             return 0
@@ -391,7 +410,7 @@ def main() -> int:
                 target_hw_prof = restore_prof
             if hardware_offload:
                 card = resolve_alsa_card(alsa_card)
-                hw_notes = sync_hardware_offload(card, target_hw_prof)
+                hw_notes = sync_hardware_offload(card, target_hw_prof, alsa_controls)
             suffix = f" [HW: {', '.join(hw_notes)}]" if hw_notes else ""
             print(f"speaker-tune bypass -> {args.value} on node {node_id}{suffix}")
             return 0

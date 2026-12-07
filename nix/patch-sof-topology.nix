@@ -3,7 +3,7 @@
   sofTplgTool,
   baseTopology,
   calibrationXml,
-  outputFilename ? "sof-hda-generic-speaker-tune.tplg",
+  outputFilename,
   installSubdir ? "intel/sof-ipc4-tplg",
   endpoint ? "internal_speaker",
   operatingMode ? "normal",

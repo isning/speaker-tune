@@ -68,15 +68,15 @@ SYNTH_XML_A = """<?xml version="1.0" encoding="utf-8"?>
       <tuning-vlldp>
         <audio-optimizer-enable value="1"/>
         <audio-optimizer-bands>
-          <ch_00 value="0, 48, 32, 16, -32, 0, 0, -16, 32, 16, 0, 40, 64, 64, 72, 88, 88, 88, 64, -32"/>
-          <ch_01 value="0, 48, 32, 16, -32, 0, 0, -16, 32, 16, 0, 40, 64, 64, 72, 88, 88, 88, 64, -32"/>
+          <ch_00 value="0, 32, 16, 0, -16, 0, 0, 0, 16, 16, 32, 48, 64, 64, 80, 96, 80, 64, 32, -16"/>
+          <ch_01 value="0, 32, 16, 0, -16, 0, 0, 0, 16, 16, 32, 48, 64, 64, 80, 96, 80, 64, 32, -16"/>
         </audio-optimizer-bands>
         <regulator-speaker-dist-enable value="1"/>
         <regulator-distortion-slope value="16"/>
         <regulator-timbre-preservation value="12"/>
         <regulator-tuning>
-          <threshold_high value="-101, -58, -94, -80, -80, -118, -32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0"/>
-          <threshold_low value="-293, -250, -286, -272, -272, -310, -224, -192, -192, -192, -192, -192, -192, -192, -192, -192, -192, -192, -192, -192"/>
+          <threshold_high value="-96, -80, -64, -64, -64, -48, -32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0"/>
+          <threshold_low value="-288, -272, -256, -256, -256, -240, -224, -192, -192, -192, -192, -192, -192, -192, -192, -192, -192, -192, -192, -192"/>
           <isolated_band value="1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0"/>
         </regulator-tuning>
         <mb-compressor-enable value="0"/>
@@ -95,21 +95,21 @@ SYNTH_XML_A = """<?xml version="1.0" encoding="utf-8"?>
       <tuning-vlldp>
         <audio-optimizer-enable value="1"/>
         <audio-optimizer-bands>
-          <ch_00 value="0, 48, 32, 16, -32, 0, 0, -16, 32, 16, 0, 40, 64, 64, 72, 88, 88, 88, 64, -32"/>
+          <ch_00 value="0, 32, 16, 0, -16, 0, 0, 0, 16, 16, 32, 48, 64, 64, 80, 96, 80, 64, 32, -16"/>
         </audio-optimizer-bands>
         <regulator-speaker-dist-enable value="1"/>
         <regulator-distortion-slope value="16"/>
         <regulator-timbre-preservation value="12"/>
         <regulator-tuning>
-          <threshold_high value="-101, -58, -94, -80, -80, -118, -32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0"/>
-          <threshold_low value="-293, -250, -286, -272, -272, -310, -224, -192, -192, -192, -192, -192, -192, -192, -192, -192, -192, -192, -192, -192"/>
+          <threshold_high value="-96, -80, -64, -64, -64, -48, -32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0"/>
+          <threshold_low value="-288, -272, -256, -256, -256, -240, -224, -192, -192, -192, -192, -192, -192, -192, -192, -192, -192, -192, -192, -192"/>
           <isolated_band value="1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0"/>
         </regulator-tuning>
         <mb-compressor-enable value="1"/>
         <mb-compressor-tuning>
           <group_count value="2"/>
-          <band_group_0 value="4, -128, 16327, 10, 100, 64"/>
-          <band_group_1 value="20, -64, 16370, 10, 133, 32"/>
+          <band_group_0 value="4, -128, 12288, 10, 120, 64"/>
+          <band_group_1 value="20, -64, 10923, 10, 150, 32"/>
         </mb-compressor-tuning>
       </tuning-vlldp>
     </profile>

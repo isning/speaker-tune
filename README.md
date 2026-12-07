@@ -46,7 +46,8 @@ Import `speaker-tune.nixosModules.default` and optionally apply `speaker-tune.ov
     enable = true;
     calibrationXml = ./calibration.xml;
     endpoints.speaker = {
-      nodeTarget = "alsa_output.pci-0000_00_1f.3-platform-skl_hda_dsp_generic.HiFi__Speaker__sink";
+      # Check your target sink node.name via `wpctl status` or `pw-dump`
+      nodeTarget = "alsa_output.<your-speaker-sink>";
       defaultProfile = "movie";
     };
   };
@@ -63,27 +64,28 @@ Import `speaker-tune.nixosModules.default` and optionally apply `speaker-tune.ov
 
   services.speaker-tune = {
     enable = true;
-    calibrationXml = ./thinkbook16p-tuning.xml;
+    calibrationXml = ./calibration.xml;
     defaultEndpoint = "speaker";
 
     endpoints = {
       speaker = {
-        nodeTarget = "alsa_output.pci-0000_00_1f.3-platform-skl_hda_dsp_generic.HiFi__Speaker__sink";
+        # Inspect node.name via `pw-dump` and card ID via `cat /proc/asound/cards`
+        nodeTarget = "alsa_output.<your-speaker-sink>";
         role = "internal_speaker";
         defaultProfile = "movie";
         hardwareOffload = {
           enable = true;
-          alsaCard = "sofhdadsp";
+          alsaCard = "<your-alsa-card>";
           # Optional: patch a base .tplg/.tplg.zst and install into hardware.firmware:
-          # baseTopology = ./sof-hda-generic-base.tplg;
-          # topologyFilename = "sof-hda-generic-speaker-tune.tplg";
+          # baseTopology = ./base.tplg;
+          # topologyFilename = "speaker-tune.tplg";
         };
       };
 
       headphone = {
-        nodeTarget = ''~alsa_output\.pci-0000_00_1f\.3.*__Headphones__sink'';
+        nodeTarget = ''~alsa_output\..*Headphones.*'';
         role = "headphone";
-        calibrationXml = ./headphone-tuning.xml;
+        calibrationXml = ./headphone-calibration.xml;
         defaultProfile = "music";
         overrides = {
           leveler = "auto";
@@ -102,9 +104,9 @@ If your host uses a custom topology derivation (such as a custom UCM / kernel mo
 ```nix
 patchedFirmware = speaker-tune.lib.patchSofTopology {
   inherit pkgs;
-  baseTopology = ./sof-hda-generic-base.tplg;
+  baseTopology = ./base.tplg;
   calibrationXml = ./calibration.xml;
-  outputFilename = "sof-hda-generic-speaker-tune.tplg";
+  outputFilename = "speaker-tune.tplg";
 };
 ```
 

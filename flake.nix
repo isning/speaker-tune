@@ -135,7 +135,7 @@
             services.speaker-tune = {
               enable = true;
               calibrationXml = ./examples/calibration.xml;
-              endpoints.speaker.nodeTarget = "alsa_output.pci-0000_00_1f.3.HiFi__Speaker__sink";
+              endpoints.speaker.nodeTarget = "test.speaker.sink";
             };
           };
 
@@ -249,6 +249,38 @@
               };
               needle = "defaultEndpoint must name an enabled endpoint";
             };
+            missingAlsaCard = {
+              msgs = failedMessages {
+                services.pipewire.enable = true;
+                services.speaker-tune = {
+                  enable = true;
+                  calibrationXml = ./examples/calibration.xml;
+                  endpoints.spk = {
+                    nodeTarget = "x";
+                    hardwareOffload.enable = true;
+                  };
+                };
+              };
+              needle = "must set hardwareOffload.alsaCard";
+            };
+            missingTopologyFilename = {
+              msgs = failedMessages {
+                services.pipewire.enable = true;
+                services.speaker-tune = {
+                  enable = true;
+                  calibrationXml = ./examples/calibration.xml;
+                  endpoints.spk = {
+                    nodeTarget = "x";
+                    hardwareOffload = {
+                      enable = true;
+                      alsaCard = "0";
+                      baseTopology = ./examples/calibration.xml;
+                    };
+                  };
+                };
+              };
+              needle = "must also set hardwareOffload.topologyFilename";
+            };
             dupTopologyFilename = {
               msgs = failedMessages {
                 services.pipewire.enable = true;
@@ -260,6 +292,7 @@
                       nodeTarget = "a";
                       hardwareOffload = {
                         enable = true;
+                        alsaCard = "0";
                         baseTopology = ./examples/calibration.xml;
                         topologyFilename = "shared.tplg";
                       };
@@ -268,6 +301,7 @@
                       nodeTarget = "b";
                       hardwareOffload = {
                         enable = true;
+                        alsaCard = "0";
                         baseTopology = ./examples/calibration.xml;
                         topologyFilename = "shared.tplg";
                       };
@@ -356,7 +390,7 @@
                                 test -e "${case2.config.environment.etc."speaker-tune/headphone.xml".source}"
 
                                 rg -q "speaker_tune_speaker" "${case1PwCfg}/share/pipewire/pipewire.conf.d/60-speaker-tune.conf"
-                                rg -q "alsa_output.pci-0000_00_1f.3.HiFi__Speaker__sink" \
+                                rg -q "test.speaker.sink" \
                                   "${case1PwCfg}/share/pipewire/pipewire.conf.d/60-speaker-tune.conf"
 
                                 pw2="${case2PwCfg}/share/pipewire/pipewire.conf.d/60-speaker-tune.conf"

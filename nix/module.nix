@@ -33,7 +33,7 @@ let
 
         nodeTarget = mkOption {
           type = types.str;
-          example = "alsa_output.pci-0000_00_1f.3-platform-skl_hda_dsp_generic.HiFi__Speaker__sink";
+          example = ''~alsa_output\..*Speaker.*'';
           description = ''
             Target PipeWire sink `node.name` to attach the speaker-tune filter-graph to.
             A leading `~` specifies a full-match regular expression (SPA-JSON & speaker-tune-ctl).
@@ -113,9 +113,13 @@ let
           enable = mkEnableOption "SOF4 DSP hardware offload (`eqiir` + `multiband_drc`) with ALSA control sync";
 
           alsaCard = mkOption {
-            type = types.str;
-            default = "sofhdadsp";
-            description = "ALSA card ID or numeric index controlled by `speaker-tune-ctl` when offload is enabled.";
+            type = types.nullOr types.str;
+            default = null;
+            example = "0";
+            description = ''
+              ALSA card ID or numeric index controlled by `speaker-tune-ctl` when offload is enabled
+              (check `/proc/asound/cards`). Required whenever `hardwareOffload.enable = true`.
+            '';
           };
 
           baseTopology = mkOption {
@@ -128,9 +132,13 @@ let
           };
 
           topologyFilename = mkOption {
-            type = types.str;
-            default = "sof-hda-generic-speaker-tune.tplg";
-            description = "Filename under `/lib/firmware/intel/sof-ipc4-tplg/` for the patched SOF topology.";
+            type = types.nullOr types.str;
+            default = null;
+            example = "speaker-tune.tplg";
+            description = ''
+              Target filename under `/lib/firmware/intel/sof-ipc4-tplg/` for the patched SOF topology.
+              Required whenever `hardwareOffload.baseTopology` is set.
+            '';
           };
 
           topologyProfile = mkOption {
@@ -143,6 +151,26 @@ let
             type = types.str;
             default = "music";
             description = "XML profile used for SOF Stage 1 Music `multiband_drc`.";
+          };
+
+          alsaControls = {
+            iirBytes = mkOption {
+              type = types.nullOr types.str;
+              default = null;
+              description = "Optional override for the ALSA TLV bytes control carrying SOF Audio Optimizer EQ.";
+            };
+
+            regSwitch = mkOption {
+              type = types.nullOr types.str;
+              default = null;
+              description = "Optional override for the ALSA switch control enabling Stage 2 Regulator MBDRC.";
+            };
+
+            musicSwitch = mkOption {
+              type = types.nullOr types.str;
+              default = null;
+              description = "Optional override for the ALSA switch control enabling Stage 1 Music MBDRC.";
+            };
           };
         };
       };
@@ -193,6 +221,18 @@ let
   topologyEndpoints = filter (
     ep: ep.hardwareOffload.enable && ep.hardwareOffload.baseTopology != null
   ) enabledList;
+
+  validTopologyEndpoints = filter (
+    ep: ep.hardwareOffload.topologyFilename != null && ep.hardwareOffload.topologyFilename != ""
+  ) topologyEndpoints;
+
+  ctlAlsaControls =
+    ac:
+    filterAttrs (_: v: v != null) {
+      iir_bytes = ac.iirBytes;
+      reg_switch = ac.regSwitch;
+      music_switch = ac.musicSwitch;
+    };
 
   pwConfig = cfg.package.mkPipewireConfig {
     inherit pkgs;
@@ -276,9 +316,23 @@ in
         message = "services.speaker-tune.defaultEndpoint must name an enabled endpoint in services.speaker-tune.endpoints.";
       }
       {
+        assertion = all (
+          ep:
+          !ep.hardwareOffload.enable
+          || (ep.hardwareOffload.alsaCard != null && ep.hardwareOffload.alsaCard != "")
+        ) enabledList;
+        message = "Every enabled services.speaker-tune endpoint with hardwareOffload.enable = true must set hardwareOffload.alsaCard.";
+      }
+      {
+        assertion = all (
+          ep: ep.hardwareOffload.topologyFilename != null && ep.hardwareOffload.topologyFilename != ""
+        ) topologyEndpoints;
+        message = "Every enabled services.speaker-tune endpoint with hardwareOffload.baseTopology set must also set hardwareOffload.topologyFilename.";
+      }
+      {
         assertion =
-          length (unique (map (ep: ep.hardwareOffload.topologyFilename) topologyEndpoints))
-          == length topologyEndpoints;
+          length (unique (map (ep: ep.hardwareOffload.topologyFilename) validTopologyEndpoints))
+          == length validTopologyEndpoints;
         message = "Enabled services.speaker-tune endpoints with hardwareOffload.baseTopology must have distinct topologyFilename values.";
       }
     ];
@@ -286,13 +340,22 @@ in
     environment.etc = {
       "speaker-tune/ctl.json".text = builtins.toJSON {
         default_endpoint = resolvedDefaultEndpoint;
-        endpoints = mapAttrs (_: ep: {
-          node_target = ep.nodeTarget;
-          filter_name = ep.filterName;
-          role = ep.role;
-          hardware_offload = ep.hardwareOffload.enable;
-          alsa_card = ep.hardwareOffload.alsaCard;
-        }) enabledEndpoints;
+        endpoints = mapAttrs (
+          _: ep:
+          let
+            ac = ctlAlsaControls ep.hardwareOffload.alsaControls;
+          in
+          {
+            node_target = ep.nodeTarget;
+            filter_name = ep.filterName;
+            role = ep.role;
+            hardware_offload = ep.hardwareOffload.enable;
+            alsa_card = if ep.hardwareOffload.alsaCard != null then ep.hardwareOffload.alsaCard else "";
+          }
+          // optionalAttrs (ac != { }) {
+            alsa_controls = ac;
+          }
+        ) enabledEndpoints;
       };
     }
     // optionalAttrs (cfg.calibrationXml != null) {
@@ -343,7 +406,7 @@ in
         profile = ep.hardwareOffload.topologyProfile;
         musicProfile = ep.hardwareOffload.topologyMusicProfile;
       }
-    ) topologyEndpoints;
+    ) validTopologyEndpoints;
 
     environment.systemPackages = [ cfg.package ];
   };
