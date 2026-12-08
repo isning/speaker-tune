@@ -27,14 +27,15 @@ def rms_dbfs(raw_bytes: bytes, skip_samples: int = 12000) -> float:
 
 
 def main() -> int:
-    if len(sys.argv) != 5:
+    if len(sys.argv) not in (5, 6):
         print(
-            f"Usage: {sys.argv[0]} <speaker_tune_pkg> <pipewire_cfg_pkg> <xml_path> <wireplumber_pkg>",
+            f"Usage: {sys.argv[0]} <speaker_tune_pkg> <pipewire_cfg_pkg> <xml_path> <wireplumber_pkg> [wp_cfg_pkg]",
             file=sys.stderr,
         )
         return 2
 
-    pkg_dir, pw_cfg_pkg, xml_path, wireplumber = (Path(p) for p in sys.argv[1:])
+    pkg_dir, pw_cfg_pkg, xml_path, wireplumber = (Path(p) for p in sys.argv[1:5])
+    wp_cfg_pkg = Path(sys.argv[5]) if len(sys.argv) == 6 else None
 
     with tempfile.TemporaryDirectory(prefix="speaker-tune-pw-check-") as directory:
         root = Path(directory)
@@ -44,6 +45,30 @@ def main() -> int:
             pw_cfg_pkg / "share/pipewire/pipewire.conf.d/60-speaker-tune.conf",
             pw_cfg_dir / "pipewire.conf.d/60-speaker-tune.conf",
         )
+
+        wp_base_dir = wireplumber / "share/wireplumber"
+        wp_merged_dir = wp_base_dir
+        if wp_cfg_pkg is not None:
+            wp_merged_dir = root / "wp-config"
+            wp_merged_dir.mkdir(parents=True)
+            for item in wp_base_dir.iterdir():
+                if item.name in ("wireplumber.conf.d", "scripts"):
+                    sub = wp_merged_dir / item.name
+                    sub.mkdir(parents=True, exist_ok=True)
+                    for child in item.iterdir():
+                        (sub / child.name).symlink_to(child)
+                else:
+                    (wp_merged_dir / item.name).symlink_to(item)
+            for rel_dir in ("wireplumber.conf.d", "scripts"):
+                src_sub = wp_cfg_pkg / "share/wireplumber" / rel_dir
+                dst_sub = wp_merged_dir / rel_dir
+                dst_sub.mkdir(parents=True, exist_ok=True)
+                if src_sub.is_dir():
+                    for child in src_sub.iterdir():
+                        dst_child = dst_sub / child.name
+                        if dst_child.exists() or dst_child.is_symlink():
+                            dst_child.unlink()
+                        dst_child.symlink_to(child)
 
         fifo = root / "spk.fifo"
         os.mkfifo(fifo)
@@ -149,7 +174,8 @@ context.objects = [
             "XDG_STATE_HOME": directory,
             "XDG_DATA_HOME": directory,
             "PIPEWIRE_REMOTE": "pipewire-0",
-            "WIREPLUMBER_CONFIG_DIR": f"{wireplumber}/share/wireplumber",
+            "WIREPLUMBER_CONFIG_DIR": str(wp_merged_dir),
+            "WIREPLUMBER_DATA_DIR": str(wp_merged_dir),
             "LADSPA_PATH": f"{pkg_dir}/lib/ladspa",
             "SPEAKER_TUNE_XML": str(xml_path),
             "SPEAKER_TUNE_CTL_CONFIG": str(ctl_cfg),
@@ -251,6 +277,18 @@ context.objects = [
                 ]
             )
             wait_for(lambda: nodes_by_name()["test.speaker"]["info"]["state"] == "running")
+            if wp_cfg_pkg is not None:
+                wait_for(
+                    lambda: abs(
+                        float(
+                            node_controls(nodes_by_name()["test.speaker"]).get(
+                                "speaker_tune:System Volume dB", 1.0
+                            )
+                        )
+                        - 0.0
+                    )
+                    < 0.5
+                )
 
             ctl = str(pkg_dir / "bin/speaker-tune-ctl")
 
@@ -293,11 +331,35 @@ context.objects = [
                 < 1e-4
             )
             cmd("pw-cli", "s", str(spk_id), "Props", "{ channelVolumes = [ 0.1 0.1 ] }")
+            if wp_cfg_pkg is not None:
+                wait_for(
+                    lambda: abs(
+                        float(
+                            node_controls(nodes_by_name()["test.speaker"]).get(
+                                "speaker_tune:System Volume dB", 1.0
+                            )
+                        )
+                        - (-20.0)
+                    )
+                    < 0.5
+                )
             lvl_vol01 = capture_fifo_rms_db()
             assert lvl_vol01 < lvl_movie - 16.0, (
                 f"Pre-volume check failed: full={lvl_movie:.2f}, vol0.1={lvl_vol01:.2f}"
             )
             cmd("pw-cli", "s", str(spk_id), "Props", "{ channelVolumes = [ 1.0 1.0 ] }")
+            if wp_cfg_pkg is not None:
+                wait_for(
+                    lambda: abs(
+                        float(
+                            node_controls(nodes_by_name()["test.speaker"]).get(
+                                "speaker_tune:System Volume dB", 1.0
+                            )
+                        )
+                        - 0.0
+                    )
+                    < 0.5
+                )
 
             # Profile preservation across live speaker-tune-ctl bypass on/off
             cmd(ctl, "profile", "music")
@@ -360,11 +422,33 @@ context.objects = [
                 )
                 < 1e-4
             )
+            cmd(ctl, "loudness", "off")
+            wait_for(
+                lambda: abs(
+                    float(
+                        node_controls(nodes_by_name()["test.speaker"]).get("speaker_tune:Loudness Comp Enable", -99.0)
+                    )
+                    - 0.0
+                )
+                < 1e-4
+            )
             st_out = cmd(ctl, "status")
             assert "Profile=music (3)" in st_out, st_out
             assert ("Leveler=0," in st_out or "Leveler=0.0," in st_out), st_out
             assert ("Virtualizer=0," in st_out or "Virtualizer=0.0," in st_out), st_out
             assert ("Regulator=1," in st_out or "Regulator=1.0," in st_out), st_out
+            assert ("Loudness=0," in st_out or "Loudness=0.0," in st_out), st_out
+            assert "SysVol=" in st_out, st_out
+            cmd(ctl, "loudness", "auto")
+            wait_for(
+                lambda: abs(
+                    float(
+                        node_controls(nodes_by_name()["test.speaker"]).get("speaker_tune:Loudness Comp Enable", -99.0)
+                    )
+                    - (-1.0)
+                )
+                < 1e-4
+            )
 
             st_regex_out = cmd(ctl, "-e", "speaker_regex", "status")
             assert "Profile=music (3)" in st_regex_out, st_regex_out

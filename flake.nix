@@ -51,6 +51,10 @@
           in
           import ./nix/pipewire-config.nix (args // { inherit package; });
 
+        mkWireplumberConfig =
+          args:
+          import ./nix/wireplumber-config.nix args;
+
         patchSofTopology =
           args:
           let
@@ -110,6 +114,12 @@
             hardwareOffload = false;
           };
 
+          wpTestCfg = self.lib.mkWireplumberConfig {
+            inherit pkgs;
+            nodeTarget = "test.speaker";
+            filterName = "speaker_tune";
+          };
+
           evalNixos =
             modCfg:
             nixpkgs.lib.nixosSystem {
@@ -139,18 +149,34 @@
             };
           };
 
-          case2 = evalNixos {
-            nixpkgs.overlays = [ self.overlays.default ];
-            services.pipewire.enable = true;
-            services.speaker-tune = {
-              enable = true;
-              defaultEndpoint = "hp";
-              calibrationXml = ./examples/calibration.xml;
-              endpoints = {
-                speaker = {
-                  nodeTarget = "test.spk";
-                  overrides.leveler = "on";
+            case3 = evalNixos {
+              services.pipewire.enable = true;
+              services.speaker-tune = {
+                enable = true;
+                volumeFeedback.enable = false;
+                calibrationXml = ./examples/calibration.xml;
+                endpoints.speaker = {
+                  nodeTarget = "test.speaker.novf";
+                  overrides.loudness = "off";
                 };
+              };
+            };
+
+            case2 = evalNixos {
+              nixpkgs.overlays = [ self.overlays.default ];
+              services.pipewire.enable = true;
+              services.speaker-tune = {
+                enable = true;
+                defaultEndpoint = "hp";
+                calibrationXml = ./examples/calibration.xml;
+                endpoints = {
+                  speaker = {
+                    nodeTarget = "test.spk";
+                    overrides = {
+                      leveler = "on";
+                      loudness = "on";
+                    };
+                  };
                 hp = {
                   nodeTarget = ''~alsa_output\..*__Headphones__sink'';
                   role = "headphone";
@@ -321,6 +347,15 @@
           case2PwCfg = lib.findFirst (
             p: lib.hasPrefix "speaker-tune-pipewire-config" (p.name or "")
           ) null case2.config.services.pipewire.configPackages;
+          case3PwCfg = lib.findFirst (
+            p: lib.hasPrefix "speaker-tune-pipewire-config" (p.name or "")
+          ) null case3.config.services.pipewire.configPackages;
+          case1WpCfg = lib.findFirst (
+            p: lib.hasPrefix "speaker-tune-wireplumber-config" (p.name or "")
+          ) null case1.config.services.pipewire.wireplumber.configPackages;
+          case3WpCfg = lib.findFirst (
+            p: lib.hasPrefix "speaker-tune-wireplumber-config" (p.name or "")
+          ) null case3.config.services.pipewire.wireplumber.configPackages;
         in
         assert lib.all (
           c:
@@ -334,6 +369,12 @@
         assert lib.assertMsg (
           (builtins.filter (a: !a.assertion) case2.config.assertions) == [ ]
         ) "Case 2 should have no failed assertions";
+        assert lib.assertMsg (
+          (builtins.filter (a: !a.assertion) case3.config.assertions) == [ ]
+        ) "Case 3 should have no failed assertions";
+        assert lib.assertMsg (
+          case1WpCfg != null && case3WpCfg == null
+        ) "volumeFeedback.enable should gate wireplumber configPackages";
         assert lib.assertMsg (
           (case2.config.systemd.user.services.pipewire.environment.SPEAKER_TUNE_XML or null)
           == "/etc/speaker-tune/calibration.xml"
@@ -368,7 +409,7 @@
               }
               ''
                 python3 ${./tests/test_pipewire_speaker_tune.py} \
-                  ${pkg} ${pwTestCfg} ${./examples/calibration.xml} ${pkgs.wireplumber}
+                  ${pkg} ${pwTestCfg} ${./examples/calibration.xml} ${pkgs.wireplumber} ${wpTestCfg}
                 touch "$out"
               '';
 
@@ -400,6 +441,10 @@
                                 rg -q '"Virtualizer Enable" = 0' "$pw2"
                                 rg -q '"Regulator Enable" = 0' "$pw2"
                                 rg -q '"Hardware Offload" = 1' "$pw2"
+                                rg -q '"Loudness Comp Enable" = 1' "$pw2"
+                                rg -q '"Loudness Comp Enable" = 0' "${case3PwCfg}/share/pipewire/pipewire.conf.d/60-speaker-tune.conf"
+                                test -e "${case1WpCfg}/share/wireplumber/wireplumber.conf.d/60-speaker-tune.conf"
+                                test -e "${case1WpCfg}/share/wireplumber/scripts/speaker-tune-volume-sync.lua"
 
                                 python3 - <<'PY'
                 import json, os

@@ -107,6 +107,16 @@ let
             default = "auto";
             description = "Override Multiband Regulator state (`auto` follows the active XML profile).";
           };
+
+          loudness = mkOption {
+            type = types.enum [
+              "auto"
+              "on"
+              "off"
+            ];
+            default = "auto";
+            description = "Override ISO 226 volume-linked equal-loudness compensation (`auto` engages below -1 dB volume).";
+          };
         };
 
         hardwareOffload = {
@@ -248,10 +258,27 @@ let
       hardwareOffload = ep.hardwareOffload.enable;
     }) enabledEndpoints;
   };
+
+  wpConfig = cfg.package.mkWireplumberConfig {
+    inherit pkgs;
+    endpoints = mapAttrsToList (_: ep: {
+      inherit (ep) nodeTarget filterName;
+    }) enabledEndpoints;
+  };
 in
 {
   options.services.speaker-tune = {
     enable = mkEnableOption "XML-calibrated PipeWire speaker-tune filter-graph and optional SOF4 hardware offload";
+
+    volumeFeedback.enable = mkOption {
+      type = types.bool;
+      default = true;
+      description = ''
+        Whether to enable the WirePlumber volume-sync script feeding real-time
+        sink volume (dB) to speaker-tune LADSPA for ISO 226 equal-loudness
+        compensation and volume-aware speaker protection.
+      '';
+    };
 
     package = mkOption {
       type = types.package;
@@ -369,6 +396,7 @@ in
     };
 
     services.pipewire.configPackages = [ pwConfig ];
+    services.pipewire.wireplumber.configPackages = optionals cfg.volumeFeedback.enable [ wpConfig ];
 
     systemd.user.services.pipewire.environment = {
       SPEAKER_TUNE_MODE = cfg.operatingMode;
@@ -393,6 +421,10 @@ in
         headphoneOverrideXml
       ]
     );
+
+    systemd.user.services.wireplumber.restartTriggers = optionals cfg.volumeFeedback.enable [
+      wpConfig
+    ];
 
     hardware.firmware = map (
       ep:

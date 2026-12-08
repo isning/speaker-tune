@@ -64,6 +64,7 @@ let
       lvlStr = epOverrides.leveler or "auto";
       virtStr = epOverrides.virtualizer or "auto";
       regStr = epOverrides.regulator or "auto";
+      loudStr = epOverrides.loudness or "auto";
       lvlIdx =
         overrideMap.${lvlStr}
           or (throw "Unknown speaker-tune leveler override '${lvlStr}' (expected auto/on/off)");
@@ -73,6 +74,9 @@ let
       regIdx =
         overrideMap.${regStr}
           or (throw "Unknown speaker-tune regulator override '${regStr}' (expected auto/on/off)");
+      loudIdx =
+        overrideMap.${loudStr}
+          or (throw "Unknown speaker-tune loudness override '${loudStr}' (expected auto/on/off)");
 
       label = if epRole == "headphone" then "speaker_tune_headphone" else "speaker_tune_speaker";
       hwVal = if epHwOffload then 1 else 0;
@@ -90,6 +94,7 @@ let
         ]
         actions = {
           update-props = {
+            speaker-tune.filter-name = ${builtins.toJSON epFilterName}
             audioconvert.filter-graph.0 = {
               nodes = [
                 {
@@ -103,6 +108,8 @@ let
                     "Virtualizer Enable" = ${toString virtIdx}
                     "Regulator Enable" = ${toString regIdx}
                     "Hardware Offload" = ${toString hwVal}
+                    "System Volume dB" = 1.0
+                    "Loudness Comp Enable" = ${toString loudIdx}
                   }
                 }
               ]

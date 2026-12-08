@@ -4,13 +4,14 @@ Device-independent Linux audio enhancement and speaker protection LADSPA plugin 
 
 ## Features
 
-- **In-place PipeWire filter-graph (`audioconvert.filter-graph.0`)**: attaches directly to physical `Audio/Sink` nodes without creating a second virtual sink, running pre-volume at `< 0.5%` CPU per stereo 48 kHz stream:
-  1. Volume Leveler + 20-band ISO-226 dynamic equal-loudness contour
+- **In-place PipeWire filter-graph (`audioconvert.filter-graph.0`) + WirePlumber volume feedback**: attaches directly to physical `Audio/Sink` nodes without creating a second virtual sink, running pre-volume at `< 0.6%` CPU per stereo 48 kHz stream:
+  1. ITU-R BS.1770-4 / EBU R128 Gated Volume Leveler + Transient Preservation + ISO 226 Volume-Linked Equal-Loudness Compensation
   2. Intelligent EQ (20-band adaptive spectral tilt)
-  3. Dialog Enhancer (speech-ratio and mid-coherence gated midrange lift)
-  4. Speaker Surround Virtualizer (10-deg complex cross-talk cancellation + 4-ch orthonormal FDN)
-  5. Software Audio Optimizer, 1..4-group Multi-Band Compressor, and Makeup Boost (active when `Hardware Offload == 0`)
-  6. 20-band C1 soft-knee Multiband Regulator with timbre preservation + `-0.20 dBFS` safety limiter
+  3. Dialog Enhancer (3-8 Hz syllabic modulation, SFM tonality, coherence gating & clarity ducking)
+  4. Speaker Surround Virtualizer (Tikhonov-regularized spherical-head XTC + 4-ch orthonormal FDN)
+  5. Content-Adaptive Steering (`mi-*-steering` for `dynamic` profile adaptation)
+  6. Software Audio Optimizer, 1..4-group Multi-Band Compressor, and Makeup Boost (active when `Hardware Offload == 0`)
+  7. Volume-aware 20-band C1 soft-knee Multiband Regulator with timbre preservation + `-0.20 dBFS` safety limiter
 - **Optional SOF4 IPC4 Hardware Offload (`hardwareOffload.enable = true`)**:
   - `speaker-tune-sof-tplg` patches SOF topology `pipeline.2` into 10-biquad `eqiir.2.1`, Stage 1 Music `multiband_drc.2.1`, and Stage 2 3-band LR4 safety `multiband_drc.2.2`.
   - When `Hardware Offload == 1`, PipeWire skips redundant software Audio Optimizer, MBC, and default Regulator stages (offloaded to SOF `eqiir` + `multiband_drc`), while preserving manual `Regulator Enable = 1` override with downstream excitation sidechain prediction.
@@ -119,7 +120,7 @@ speaker-tune-ctl -e headphone profile music # switch a specific endpoint to musi
 speaker-tune-ctl profile movie              # off | movie | dynamic | music | game | voice
 speaker-tune-ctl bypass on                  # save active profile & switch to bit-exact bypass
 speaker-tune-ctl bypass off                 # restore saved profile
-speaker-tune-ctl leveler auto               # auto | on | off (also: virtualizer, regulator)
+speaker-tune-ctl leveler auto               # auto | on | off (also: virtualizer, regulator, loudness)
 ```
 
 ## Standard Linux Build (`make`)

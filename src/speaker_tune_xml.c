@@ -175,6 +175,7 @@ static void init_defaults(SpeakerTuneCalibration *out) {
     for (int p = 0; p < ST_NUM_PROFILES; ++p) {
         SpeakerTuneProfile *pt = &out->profiles[p];
         pt->vl_target_db = -20.0f;
+        pt->virt_spk_angle_deg = 10.0f;
         pt->reg_timbre_pres = 0.75f;
         pt->reg_slope = 1.0f;
         for (int b = 0; b < ST_NUM_BAND20; ++b) {
@@ -224,6 +225,8 @@ static void handle_tuning_cp(XmlParseCtx *ctx, const char *name, const char **at
     int iv = (int)strtol(vstr, NULL, 10);
     if (strcmp(name, "volume-leveler-enable") == 0) {
         pt->vl_enable = (iv != 0);
+    } else if (strcmp(name, "volume-leveler-drc-enable") == 0) {
+        pt->vl_drc_enable = (iv != 0);
     } else if (strcmp(name, "volume-leveler-amount") == 0) {
         pt->vl_amount = (float)iv;
     } else if (strcmp(name, "volume-leveler-in-target") == 0) {
@@ -240,6 +243,19 @@ static void handle_tuning_cp(XmlParseCtx *ctx, const char *name, const char **at
         pt->surr_enable = (iv != 0);
     } else if (strcmp(name, "surround-boost") == 0) {
         pt->surr_boost_db = (float)iv / XML_DB_SCALE;
+    } else if (strcmp(name, "virtualizer-front-speaker-angle") == 0) {
+        float ang = (float)iv;
+        pt->virt_spk_angle_deg = (ang < 5.0f) ? 5.0f : ((ang > 45.0f) ? 45.0f : ang);
+    } else if (strcmp(name, "mi-dialog-enhancer-steering-enable") == 0) {
+        pt->mi_de_steering = (iv != 0);
+    } else if (strcmp(name, "mi-dv-leveler-steering-enable") == 0) {
+        pt->mi_vl_steering = (iv != 0);
+    } else if (strcmp(name, "mi-ieq-steering-enable") == 0) {
+        pt->mi_ieq_steering = (iv != 0);
+    } else if (strcmp(name, "mi-surround-compressor-steering-enable") == 0) {
+        pt->mi_surr_comp_steering = (iv != 0);
+    } else if (strcmp(name, "mi-virt-steering-enable") == 0) {
+        pt->mi_virt_steering = (iv != 0);
     } else if (strcmp(name, "volmax-boost") == 0) {
         pt->volmax_boost_db = (float)iv / XML_DB_SCALE;
     } else if (strcmp(name, "regulator-relaxation-amount") == 0) {

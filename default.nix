@@ -88,12 +88,15 @@ stdenv.mkDerivation {
       $out/share/speaker-tune/examples/60-speaker-tune.conf
     install -Dm644 examples/calibration.xml \
       $out/share/speaker-tune/examples/calibration.xml
+    install -Dm644 tools/speaker-tune-volume-sync.lua \
+      $out/share/wireplumber/scripts/speaker-tune-volume-sync.lua
     runHook postInstall
   '';
 
   passthru = {
     inherit sofTplgTool;
     mkPipewireConfig = import ./nix/pipewire-config.nix;
+    mkWireplumberConfig = import ./nix/wireplumber-config.nix;
     patchSofTopology = args: import ./nix/patch-sof-topology.nix ({ inherit sofTplgTool; } // args);
   };
 

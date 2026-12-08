@@ -18,6 +18,7 @@ typedef struct {
 
 typedef struct {
     int vl_enable;
+    int vl_drc_enable;
     float vl_amount;
     float vl_target_db;
     int ieq_enable;
@@ -27,6 +28,12 @@ typedef struct {
     float de_amount;
     int surr_enable;
     float surr_boost_db;
+    float virt_spk_angle_deg;
+    int mi_de_steering;
+    int mi_vl_steering;
+    int mi_ieq_steering;
+    int mi_surr_comp_steering;
+    int mi_virt_steering;
     int reg_enable;
     float volmax_boost_db;
     int ao_enable;

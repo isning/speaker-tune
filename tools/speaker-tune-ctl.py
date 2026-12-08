@@ -261,9 +261,8 @@ def sync_hardware_offload(
         write_switch(card, reg_ctrl, enable)
         notes.append(f"Reg={'on' if enable else 'off'}")
     if music_ctrl in numids:
-        music_en = profile_idx == 3
-        write_switch(card, music_ctrl, music_en)
-        notes.append(f"Music={'on' if music_en else 'off'}")
+        write_switch(card, music_ctrl, False)
+        notes.append("Music=off")
     return notes
 
 
@@ -300,7 +299,7 @@ def main() -> int:
     p_prof.add_argument("value")
     p_byp = sub.add_parser("bypass", help="Toggle PipeWire filter-graph bypass (on/off)")
     p_byp.add_argument("value", choices=("on", "off"))
-    for feature in ("leveler", "virtualizer", "regulator"):
+    for feature in ("leveler", "virtualizer", "regulator", "loudness"):
         p_feat = sub.add_parser(feature, help=f"Override {feature} (auto/on/off)")
         p_feat.add_argument("value", choices=("auto", "on", "off"))
 
@@ -346,6 +345,11 @@ def main() -> int:
                 idx = int(round(prof_raw))
                 if 0 <= idx < len(PROFILES):
                     prof_str = f"{PROFILES[idx]} ({idx})"
+            sys_vol_raw = controls.get(f"{filter_name}:System Volume dB")
+            if isinstance(sys_vol_raw, (int, float)):
+                sys_vol_str = "unlinked" if float(sys_vol_raw) > 0.5 else f"{float(sys_vol_raw):.1f}dB"
+            else:
+                sys_vol_str = str(sys_vol_raw)
             print(f"PipeWire node: {node_target} (id={node_id}, filter-graph.disable={disabled})")
             print(
                 "PipeWire controls: "
@@ -353,6 +357,8 @@ def main() -> int:
                 f"Leveler={controls.get(f'{filter_name}:Leveler Enable')}, "
                 f"Virtualizer={controls.get(f'{filter_name}:Virtualizer Enable')}, "
                 f"Regulator={controls.get(f'{filter_name}:Regulator Enable')}, "
+                f"Loudness={controls.get(f'{filter_name}:Loudness Comp Enable')}, "
+                f"SysVol={sys_vol_str}, "
                 f"HardwareOffload={controls.get(f'{filter_name}:Hardware Offload')}"
             )
             if hardware_offload:
@@ -419,6 +425,7 @@ def main() -> int:
             "leveler": f"{filter_name}:Leveler Enable",
             "virtualizer": f"{filter_name}:Virtualizer Enable",
             "regulator": f"{filter_name}:Regulator Enable",
+            "loudness": f"{filter_name}:Loudness Comp Enable",
         }
         val = OVERRIDE_MAP[args.value]
         pw_set_param(node_id, port_map[args.cmd], val)

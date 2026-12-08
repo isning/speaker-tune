@@ -32,6 +32,7 @@
         <dialog-enhancer-amount value="16"/>
         <output-mode-partial-surround-virtualizer-enable value="1"/>
         <surround-boost value="96"/>
+        <virtualizer-front-speaker-angle value="10"/>
         <volmax-boost value="128"/>
       </tuning-cp>
       <tuning-vlldp>
@@ -56,6 +57,19 @@
         <volume-leveler-enable value="1"/>
         <volume-leveler-amount value="8"/>
         <volume-leveler-in-target value="-288"/>
+        <ieq-enable value="1"/>
+        <ieq-amount value="10"/>
+        <ieq-bands-set preset="ieq_balanced"/>
+        <dialog-enhancer-enable value="1"/>
+        <dialog-enhancer-amount value="5"/>
+        <output-mode-partial-surround-virtualizer-enable value="1"/>
+        <surround-boost value="96"/>
+        <virtualizer-front-speaker-angle value="10"/>
+        <mi-dialog-enhancer-steering-enable value="1"/>
+        <mi-dv-leveler-steering-enable value="1"/>
+        <mi-ieq-steering-enable value="1"/>
+        <mi-surround-compressor-steering-enable value="1"/>
+        <mi-virt-steering-enable value="1"/>
         <volmax-boost value="64"/>
       </tuning-cp>
       <tuning-vlldp>
