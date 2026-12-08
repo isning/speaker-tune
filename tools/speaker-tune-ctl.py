@@ -13,6 +13,7 @@ import struct
 import subprocess
 import sys
 
+VERSION = "0.2.0"
 PROFILES = ("off", "movie", "dynamic", "music", "game", "voice")
 OVERRIDE_MAP = {"auto": -1.0, "on": 1.0, "off": 0.0}
 
@@ -279,6 +280,7 @@ def main() -> int:
     default_ep, endpoints = load_ctl_config()
 
     parser = argparse.ArgumentParser(description="Control speaker-tune PipeWire filter-graph and SOF DSP switches")
+    parser.add_argument("-V", "--version", action="version", version=f"%(prog)s {VERSION}")
     parser.add_argument("-e", "--endpoint", default=None, help="Configured endpoint name from ctl.json")
     parser.add_argument("--node", default=None, help="Override PipeWire target node.name (supports leading '~' regex)")
     parser.add_argument("--filter-name", default=None, help="Override LADSPA filter node name")

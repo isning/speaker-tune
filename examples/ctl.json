@@ -1,0 +1,19 @@
+{
+  "default_endpoint": "speaker",
+  "endpoints": {
+    "speaker": {
+      "node_target": "alsa_output.your_speaker_sink",
+      "filter_name": "speaker_tune",
+      "role": "internal_speaker",
+      "hardware_offload": false,
+      "alsa_card": "0"
+    },
+    "headphone": {
+      "node_target": "~alsa_output\\..*Headphones.*",
+      "filter_name": "speaker_tune",
+      "role": "headphone",
+      "hardware_offload": false,
+      "alsa_card": ""
+    }
+  }
+}

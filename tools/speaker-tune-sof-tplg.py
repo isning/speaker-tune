@@ -8,6 +8,10 @@ to:
     -> multiband_drc.2.1 (XML Music Multi-Band Compressor, dedicated ALSA switch)
     -> multiband_drc.2.2 (3-band LR4 safety Regulator + VolMax/preamp restore, dedicated switch)
     -> dai-copier.HDA.Analog.playback
+
+Note: when PipeWire volume feedback is active, `speaker-tune-ctl` keeps
+`Post Mixer Analog Music MBDRC switch` off at runtime while the PipeWire
+LADSPA stage runs the XML Multi-Band Compressor pre-volume.
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ import numpy as np
 from scipy.optimize import least_squares
 
 FS_HZ = 48000.0
+VERSION = "0.2.0"
 XML_DB_SCALE = 16.0
 Q30_SCALE = 1 << 30
 Q24_SCALE = 1 << 24
@@ -1276,6 +1281,7 @@ def verify_compiled_tplg(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Patch SOF4 topology with XML speaker DSP calibration")
+    parser.add_argument("-V", "--version", action="version", version=f"%(prog)s {VERSION}")
     parser.add_argument("--base-tplg", required=True, type=Path)
     parser.add_argument("--xml", required=True, type=Path)
     parser.add_argument("--out-tplg", required=True, type=Path)

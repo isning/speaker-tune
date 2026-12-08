@@ -23,6 +23,7 @@
     <profile type="movie">
       <tuning-cp>
         <volume-leveler-enable value="1"/>
+        <volume-leveler-drc-enable value="1"/>
         <volume-leveler-amount value="10"/>
         <volume-leveler-in-target value="-288"/>
         <ieq-enable value="1"/>
@@ -55,6 +56,7 @@
     <profile type="dynamic">
       <tuning-cp>
         <volume-leveler-enable value="1"/>
+        <volume-leveler-drc-enable value="1"/>
         <volume-leveler-amount value="8"/>
         <volume-leveler-in-target value="-288"/>
         <ieq-enable value="1"/>

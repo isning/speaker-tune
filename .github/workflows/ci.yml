@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  build-and-test:
+    name: Build & Native Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc make libexpat1-dev python3
+
+      - name: Build & run unit tests
+        run: |
+          make
+          make check
+
+      - name: Verify symbol visibility & Python tooling
+        run: |
+          nm -D --defined-only build/speaker_tune.so | grep -q ' T ladspa_descriptor$'
+          if nm -D --defined-only build/speaker_tune.so | grep -qE ' T (st_|speaker_tune_)'; then
+            echo "Unexpected internal symbol exported" >&2
+            exit 1
+          fi
+          python3 -m py_compile \
+            tools/speaker-tune-ctl.py \
+            tools/speaker-tune-sof-tplg.py \
+            tests/test_speaker_tune.py \
+            tests/test_pipewire_speaker_tune.py
+          python3 tools/speaker-tune-ctl.py --version
+
+      - name: Verify staged install & uninstall
+        run: |
+          make install DESTDIR="$PWD/build/stage" PREFIX=/usr
+          test -f build/stage/usr/lib/ladspa/speaker_tune.so
+          test -f build/stage/usr/bin/speaker-tune-ctl
+          test -f build/stage/usr/bin/speaker-tune-sof-tplg
+          test -f build/stage/usr/share/wireplumber/scripts/speaker-tune-volume-sync.lua
+          test -f build/stage/usr/share/speaker-tune/examples/60-speaker-tune-wireplumber.conf
+          test -f build/stage/usr/share/speaker-tune/examples/ctl.json
+          test -f build/stage/usr/share/doc/speaker-tune/architecture.md
+          make uninstall DESTDIR="$PWD/build/stage" PREFIX=/usr
+          test ! -e build/stage/usr/lib/ladspa/speaker_tune.so
+
+  nix-check:
+    name: Nix Flake Checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@main
+
+      - name: Run nix flake check
+        run: nix flake check --no-write-lock-file -L

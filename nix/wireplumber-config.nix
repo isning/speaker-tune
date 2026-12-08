@@ -26,7 +26,8 @@ let
   }) rawEndpoints;
 
   luaEpLines = map (
-    e: "  { node_target = ${builtins.toJSON e.node_target}, filter_name = ${builtins.toJSON e.filter_name} },"
+    e:
+    "  { node_target = ${builtins.toJSON e.node_target}, filter_name = ${builtins.toJSON e.filter_name} },"
   ) epEntries;
 
   scriptText = ''

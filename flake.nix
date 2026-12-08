@@ -51,9 +51,7 @@
           in
           import ./nix/pipewire-config.nix (args // { inherit package; });
 
-        mkWireplumberConfig =
-          args:
-          import ./nix/wireplumber-config.nix args;
+        mkWireplumberConfig = args: import ./nix/wireplumber-config.nix args;
 
         patchSofTopology =
           args:
@@ -149,34 +147,34 @@
             };
           };
 
-            case3 = evalNixos {
-              services.pipewire.enable = true;
-              services.speaker-tune = {
-                enable = true;
-                volumeFeedback.enable = false;
-                calibrationXml = ./examples/calibration.xml;
-                endpoints.speaker = {
-                  nodeTarget = "test.speaker.novf";
-                  overrides.loudness = "off";
-                };
+          case3 = evalNixos {
+            services.pipewire.enable = true;
+            services.speaker-tune = {
+              enable = true;
+              volumeFeedback.enable = false;
+              calibrationXml = ./examples/calibration.xml;
+              endpoints.speaker = {
+                nodeTarget = "test.speaker.novf";
+                overrides.loudness = "off";
               };
             };
+          };
 
-            case2 = evalNixos {
-              nixpkgs.overlays = [ self.overlays.default ];
-              services.pipewire.enable = true;
-              services.speaker-tune = {
-                enable = true;
-                defaultEndpoint = "hp";
-                calibrationXml = ./examples/calibration.xml;
-                endpoints = {
-                  speaker = {
-                    nodeTarget = "test.spk";
-                    overrides = {
-                      leveler = "on";
-                      loudness = "on";
-                    };
+          case2 = evalNixos {
+            nixpkgs.overlays = [ self.overlays.default ];
+            services.pipewire.enable = true;
+            services.speaker-tune = {
+              enable = true;
+              defaultEndpoint = "hp";
+              calibrationXml = ./examples/calibration.xml;
+              endpoints = {
+                speaker = {
+                  nodeTarget = "test.spk";
+                  overrides = {
+                    leveler = "on";
+                    loudness = "on";
                   };
+                };
                 hp = {
                   nodeTarget = ''~alsa_output\..*__Headphones__sink'';
                   role = "headphone";

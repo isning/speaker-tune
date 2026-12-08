@@ -9,6 +9,8 @@
 }:
 
 let
+  version = "0.2.0";
+
   pySci = python3.withPackages (ps: [
     ps.numpy
     ps.scipy
@@ -16,7 +18,7 @@ let
 
   sofTplgTool = stdenv.mkDerivation {
     pname = "speaker-tune-sof-tplg";
-    version = "0.1.0";
+    inherit version;
     dontUnpack = true;
     nativeBuildInputs = [ makeWrapper ];
     installPhase = ''
@@ -34,7 +36,7 @@ let
 in
 stdenv.mkDerivation {
   pname = "speaker-tune";
-  version = "0.1.0";
+  inherit version;
   src = lib.cleanSourceWith {
     src = ./.;
     filter =
@@ -83,8 +85,12 @@ stdenv.mkDerivation {
       }
     install -Dm644 examples/60-speaker-tune.conf \
       $out/share/speaker-tune/examples/60-speaker-tune.conf
+    install -Dm644 examples/60-speaker-tune-wireplumber.conf \
+      $out/share/speaker-tune/examples/60-speaker-tune-wireplumber.conf
     install -Dm644 examples/calibration.xml \
       $out/share/speaker-tune/examples/calibration.xml
+    install -Dm644 examples/ctl.json \
+      $out/share/speaker-tune/examples/ctl.json
     install -Dm644 tools/speaker-tune-volume-sync.lua \
       $out/share/wireplumber/scripts/speaker-tune-volume-sync.lua
     runHook postInstall
