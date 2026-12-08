@@ -58,10 +58,7 @@ stdenv.mkDerivation {
 
   buildPhase = ''
     runHook preBuild
-    mkdir -p build
-    $CC -O3 -fno-math-errno -fno-trapping-math -Wall -Wextra -Werror \
-      -shared -fPIC src/speaker_tune_ladspa.c src/speaker_tune_xml.c \
-      -lexpat -lm -o build/speaker_tune.so
+    make CC="$CC"
     runHook postBuild
   '';
 

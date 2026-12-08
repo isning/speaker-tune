@@ -2,7 +2,8 @@ VERSION := 0.1.0
 PACKAGE := speaker-tune
 CC ?= gcc
 CFLAGS ?= -O3 -fno-math-errno -fno-trapping-math -Wall -Wextra -Werror
-LDFLAGS ?= -shared -lexpat -lm
+LDFLAGS ?=
+LDLIBS ?= -lexpat -lm
 PREFIX ?= /usr/local
 LIBDIR ?= $(PREFIX)/lib
 BINDIR ?= $(PREFIX)/bin
@@ -11,8 +12,9 @@ PYTHON ?= python3
 
 BUILD_DIR := build
 PLUGIN := $(BUILD_DIR)/speaker_tune.so
-SRCS := src/speaker_tune_ladspa.c src/speaker_tune_xml.c
-HDRS := src/speaker_tune_tables.h src/speaker_tune_xml.h
+SRCS := src/speaker_tune_ladspa.c src/speaker_tune_dsp.c src/speaker_tune_fft.c src/speaker_tune_xml.c
+HDRS := src/ladspa_abi.h src/speaker_tune_dsp.h src/speaker_tune_fft.h src/speaker_tune_tables.h src/speaker_tune_xml.h
+OBJS := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(SRCS))
 
 .PHONY: all check install dist clean
 
@@ -21,8 +23,11 @@ all: $(PLUGIN)
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
 
-$(PLUGIN): $(SRCS) $(HDRS) | $(BUILD_DIR)
-	$(CC) $(CFLAGS) -fPIC $(SRCS) $(LDFLAGS) -o $@
+$(BUILD_DIR)/%.o: src/%.c $(HDRS) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -pthread -fPIC -fvisibility=hidden -c $< -o $@
+
+$(PLUGIN): $(OBJS)
+	$(CC) $(CFLAGS) $(LDFLAGS) -pthread -shared $(OBJS) $(LDLIBS) -o $@
 
 check: $(PLUGIN)
 	$(PYTHON) tests/test_speaker_tune.py $(PLUGIN)
@@ -44,5 +49,5 @@ dist:
 	  -czf dist/$(PACKAGE)-$(VERSION).tar.gz .
 
 clean:
-	rm -f $(PLUGIN)
+	rm -f $(PLUGIN) $(OBJS)
 	rmdir $(BUILD_DIR) 2>/dev/null || true

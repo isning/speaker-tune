@@ -1,3 +1,9 @@
+/* XML calibration schema parser for speaker-tune.
+ *
+ * Calibration files store gains and thresholds in fixed-point 1/16 dB units,
+ * compression ratios as Q15 inverse slopes (`32768 / val`), and time
+ * constants (`attack_s` / `release_s`) in milliseconds.
+ */
 #ifndef SPEAKER_TUNE_XML_H
 #define SPEAKER_TUNE_XML_H
 
