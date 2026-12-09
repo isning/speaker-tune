@@ -828,12 +828,66 @@ def verify_dsp_suite(lib: ctypes.CDLL, xml_path: Path, is_synth_a: bool) -> None
         dt = time.perf_counter() - t0
         cpu_pct = (dt / 10.0) * 100.0
         assert cpu_pct < 1.0, f"speaker_tune CPU too high: {cpu_pct:.3f}% (> 1.0%)"
+
+        # 16. Denormal-free silence decay (64-sample quantum, active Virtualizer/FDN + adaptive smoothers)
+        dn_runner = PluginRunner(lib, 0)
+        try:
+            q_blk = 64
+            dn_in_l = (ctypes.c_float * q_blk)()
+            dn_in_r = (ctypes.c_float * q_blk)()
+            dn_out_l = (ctypes.c_float * q_blk)()
+            dn_out_r = (ctypes.c_float * q_blk)()
+            set_ctrl(dn_runner, profile=1, vl=1, virt=1, reg=1, hw=1, sys_vol=-30.0, loudness=-1)
+            dn_conn = dn_runner.desc.contents.connect_port
+            dn_conn(dn_runner.handle, 0, dn_in_l)
+            dn_conn(dn_runner.handle, 1, dn_in_r)
+            dn_conn(dn_runner.handle, 2, dn_out_l)
+            dn_conn(dn_runner.handle, 3, dn_out_r)
+            dn_run = dn_runner.desc.contents.run
+
+            active_hops_us: list[float] = []
+            phase = 0
+            for q in range(1128):  # 1.504s (multiple of 8 quanta so every hop is 512 samples)
+                for i in range(q_blk):
+                    t = (phase + i) / float(FS)
+                    dn_in_l[i] = 0.25 * math.sin(2.0 * math.pi * 440.0 * t) + 0.15 * math.sin(2.0 * math.pi * 1234.0 * t)
+                    dn_in_r[i] = 0.20 * math.sin(2.0 * math.pi * 440.0 * t + 0.7) + 0.15 * math.sin(2.0 * math.pi * 2345.0 * t)
+                phase += q_blk
+                t_s = time.perf_counter_ns()
+                dn_run(dn_runner.handle, q_blk)
+                hop_us = (time.perf_counter_ns() - t_s) / 1000.0
+                if q % 8 == 7:
+                    active_hops_us.append(hop_us)
+
+            for i in range(q_blk):
+                dn_in_l[i] = 0.0
+                dn_in_r[i] = 0.0
+            silence_hops_us: list[float] = []
+            for q in range(4500):  # 6.0s silence covers full decay into subnormal range without FTZ/DAZ
+                t_s = time.perf_counter_ns()
+                dn_run(dn_runner.handle, q_blk)
+                hop_us = (time.perf_counter_ns() - t_s) / 1000.0
+                if q % 8 == 7:
+                    silence_hops_us.append(hop_us)
+                    assert all(math.isfinite(dn_out_l[j]) and math.isfinite(dn_out_r[j]) for j in range(q_blk))
+
+            active_hops_us.sort()
+            silence_hops_us.sort()
+            active_p50 = active_hops_us[len(active_hops_us) // 2]
+            silence_p95 = silence_hops_us[int(len(silence_hops_us) * 0.95)]
+            assert silence_p95 < max(active_p50 * 4.0, 500.0), (
+                f"Denormal latency spike during silence: active_p50={active_p50:.1f}us, silence_p95={silence_p95:.1f}us"
+            )
+        finally:
+            dn_runner.close()
+
         print(
             f"[PASS] {xml_path.name}: VL({vl_quiet_diff:+.2f}/{vl_hot_diff:+.2f}dB) "
             f"ISO({tilt_on - tilt_off:+.2f}dB) Loud30({iso_vol_tilt:+.2f}dB) "
             f"VolReg({hiv_delta:+.2f}dB) IEQ({out_tilt - in_tilt:+.2f}dB) "
             f"DE({de_boost_delta:+.2f}dB, noise={noise_boost:+.2f}dB) "
-            f"XTC({xtc_r:.1f}dBFS, bass_leak={bass_leak_r:.1f}) SW_AO({ao_boost_delta:+.2f}dB) CPU={cpu_pct:.3f}%"
+            f"XTC({xtc_r:.1f}dBFS, bass_leak={bass_leak_r:.1f}) SW_AO({ao_boost_delta:+.2f}dB) "
+            f"CPU={cpu_pct:.3f}% Denorm(p95={silence_p95:.1f}us)"
         )
     finally:
         runner.close()

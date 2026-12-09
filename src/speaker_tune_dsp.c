@@ -1,7 +1,56 @@
 #include "speaker_tune_dsp.h"
 
 #include <math.h>
+#include <stdint.h>
 #include <string.h>
+
+#if defined(__SSE__) || defined(__x86_64__)
+#include <xmmintrin.h>
+#endif
+
+typedef struct {
+#if defined(__SSE__) || defined(__x86_64__)
+    unsigned int saved_mxcsr;
+#elif defined(__aarch64__)
+    uint64_t saved_fpcr;
+#else
+    int unused;
+#endif
+} StDenormalGuard;
+
+/* Enable hardware FTZ/DAZ while running the RT callback so decaying tails never stall PipeWire. */
+static inline StDenormalGuard st_denormal_enter(void) {
+    StDenormalGuard g;
+#if defined(__SSE2__) || defined(__x86_64__)
+    g.saved_mxcsr = _mm_getcsr();
+    _mm_setcsr(g.saved_mxcsr | 0x8040u); /* FTZ (bit 15) + DAZ (bit 6) */
+#elif defined(__SSE__)
+    g.saved_mxcsr = _mm_getcsr();
+    _mm_setcsr(g.saved_mxcsr | 0x8000u); /* FTZ (bit 15) */
+#elif defined(__aarch64__)
+    uint64_t fpcr = 0;
+    __asm__ __volatile__("mrs %0, fpcr" : "=r"(fpcr));
+    g.saved_fpcr = fpcr;
+    __asm__ __volatile__("msr fpcr, %0" : : "r"(fpcr | (1ULL << 24))); /* FZ (bit 24) */
+#else
+    g.unused = 0;
+#endif
+    return g;
+}
+
+static inline void st_denormal_leave(StDenormalGuard g) {
+#if defined(__SSE__) || defined(__x86_64__)
+    _mm_setcsr(g.saved_mxcsr);
+#elif defined(__aarch64__)
+    __asm__ __volatile__("msr fpcr, %0" : : "r"(g.saved_fpcr));
+#else
+    (void)g;
+#endif
+}
+
+static inline float st_flush_denormal(float x) {
+    return (fabsf(x) < 1e-20f) ? 0.0f : x;
+}
 
 typedef struct {
     float p_k;
@@ -343,10 +392,10 @@ static void stage_volume_leveler(SpeakerTuneDsp *dsp,
             dsp->vl_env_db = f->l_inst_db;
             dsp->vl_init = 1;
         } else {
-            dsp->vl_mom_pwr += dsp->a_vl_mom * (p_k - dsp->vl_mom_pwr);
+            dsp->vl_mom_pwr = st_flush_denormal(dsp->vl_mom_pwr + dsp->a_vl_mom * (p_k - dsp->vl_mom_pwr));
         }
     } else if (dsp->vl_init) {
-        dsp->vl_mom_pwr += dsp->a_vl_mom * (p_k - dsp->vl_mom_pwr);
+        dsp->vl_mom_pwr = st_flush_denormal(dsp->vl_mom_pwr + dsp->a_vl_mom * (p_k - dsp->vl_mom_pwr));
     }
     float vl_mom_db = dsp->vl_init ? (ST_LN_TO_DB10 * logf(dsp->vl_mom_pwr + ST_EPS_PWR)) : f->l_inst_db;
 
@@ -413,10 +462,11 @@ static void stage_volume_leveler(SpeakerTuneDsp *dsp,
                 dsp->vl_contour_db[b] += eq_alpha * (tgt_eq - dsp->vl_contour_db[b]);
             }
         } else {
-            dsp->vl_gain_db += dsp->a_vl_gate_rel * (0.0f - dsp->vl_gain_db);
-            dsp->vl_drc_db += dsp->a_vl_gate_rel * (0.0f - dsp->vl_drc_db);
+            dsp->vl_gain_db = st_flush_denormal(dsp->vl_gain_db + dsp->a_vl_gate_rel * (0.0f - dsp->vl_gain_db));
+            dsp->vl_drc_db = st_flush_denormal(dsp->vl_drc_db + dsp->a_vl_gate_rel * (0.0f - dsp->vl_drc_db));
             for (int b = 0; b < ST_NUM_BAND20; ++b) {
-                dsp->vl_contour_db[b] += ST_VOL_ALPHA_SLOW_20[b] * (0.0f - dsp->vl_contour_db[b]);
+                dsp->vl_contour_db[b] = st_flush_denormal(
+                    dsp->vl_contour_db[b] + ST_VOL_ALPHA_SLOW_20[b] * (0.0f - dsp->vl_contour_db[b]));
             }
         }
         float tot_vl_db = st_clampf(dsp->vl_gain_db + dsp->vl_drc_db, -4.5f, 10.5f);
@@ -425,10 +475,11 @@ static void stage_volume_leveler(SpeakerTuneDsp *dsp,
             vl_band_lin[b] = expf((tot_vl_db + dsp->vl_contour_db[b]) * ST_DB_TO_LN);
         }
     } else {
-        dsp->vl_gain_db += dsp->a_vl_gate_rel * (0.0f - dsp->vl_gain_db);
-        dsp->vl_drc_db += dsp->a_vl_gate_rel * (0.0f - dsp->vl_drc_db);
+        dsp->vl_gain_db = st_flush_denormal(dsp->vl_gain_db + dsp->a_vl_gate_rel * (0.0f - dsp->vl_gain_db));
+        dsp->vl_drc_db = st_flush_denormal(dsp->vl_drc_db + dsp->a_vl_gate_rel * (0.0f - dsp->vl_drc_db));
         for (int b = 0; b < ST_NUM_BAND20; ++b) {
-            dsp->vl_contour_db[b] += ST_VOL_ALPHA_SLOW_20[b] * (0.0f - dsp->vl_contour_db[b]);
+            dsp->vl_contour_db[b] = st_flush_denormal(
+                dsp->vl_contour_db[b] + ST_VOL_ALPHA_SLOW_20[b] * (0.0f - dsp->vl_contour_db[b]));
             vl_band_lin[b] = 1.0f;
         }
     }
@@ -460,7 +511,7 @@ static void stage_iso226_loudness(SpeakerTuneDsp *dsp,
     }
     for (int b = 0; b < ST_NUM_BAND20; ++b) {
         float tgt_loud = cfg->loudness_en ? dsp->loud_tgt_db[b] : 0.0f;
-        dsp->loud_gain_db[b] += dsp->a_loud * (tgt_loud - dsp->loud_gain_db[b]);
+        dsp->loud_gain_db[b] = st_flush_denormal(dsp->loud_gain_db[b] + dsp->a_loud * (tgt_loud - dsp->loud_gain_db[b]));
         loud_lin[b] = expf(dsp->loud_gain_db[b] * ST_DB_TO_LN);
     }
 }
@@ -547,12 +598,14 @@ static void stage_intelligent_eq(SpeakerTuneDsp *dsp,
             }
         } else {
             for (int b = 0; b < ST_NUM_BAND20; ++b) {
-                dsp->ieq_gain_db[b] += dsp->a_ieq_gain * (0.0f - dsp->ieq_gain_db[b]);
+                dsp->ieq_gain_db[b] = st_flush_denormal(
+                    dsp->ieq_gain_db[b] + dsp->a_ieq_gain * (0.0f - dsp->ieq_gain_db[b]));
             }
         }
     } else {
         for (int b = 0; b < ST_NUM_BAND20; ++b) {
-            dsp->ieq_gain_db[b] += dsp->a_ieq_gain * (0.0f - dsp->ieq_gain_db[b]);
+            dsp->ieq_gain_db[b] = st_flush_denormal(
+                dsp->ieq_gain_db[b] + dsp->a_ieq_gain * (0.0f - dsp->ieq_gain_db[b]));
         }
     }
     for (int b = 0; b < ST_NUM_BAND20; ++b) {
@@ -572,7 +625,7 @@ static void stage_dialog_enhancer(SpeakerTuneDsp *dsp,
             float a_de = (p_speech_raw > dsp->de_prob) ? dsp->a_de_att : dsp->a_de_rel;
             dsp->de_prob += a_de * (p_speech_raw - dsp->de_prob);
         } else {
-            dsp->de_prob += dsp->a_de_rel * (0.0f - dsp->de_prob);
+            dsp->de_prob = st_flush_denormal(dsp->de_prob + dsp->a_de_rel * (0.0f - dsp->de_prob));
         }
         const float peak_db = st_clampf(dsp->de_prob * (mi->eff_de_amount / 16.0f) * 7.5f, 0.0f, 7.5f);
         const float duck_prob = st_clampf((dsp->de_prob - 0.35f) / 0.65f, 0.0f, 1.0f);
@@ -585,7 +638,7 @@ static void stage_dialog_enhancer(SpeakerTuneDsp *dsp,
             de_side_lin[b] = expf(duck_db * ST_DB_TO_LN);
         }
     } else {
-        dsp->de_prob += dsp->a_de_rel * (0.0f - dsp->de_prob);
+        dsp->de_prob = st_flush_denormal(dsp->de_prob + dsp->a_de_rel * (0.0f - dsp->de_prob));
         for (int b = 0; b < ST_NUM_BAND20; ++b) {
             de_lin[b] = 1.0f;
             de_side_lin[b] = 1.0f;
@@ -698,22 +751,22 @@ static void stage_apply_spectral_and_virtualizer(SpeakerTuneDsp *dsp,
                 float inj_r = sr_in * ew;
                 float inj_i = si_in * ew;
 
-                w_slot[k][0].re = ST_FDN_MAT[0][0] * z0r + ST_FDN_MAT[0][1] * z1r +
-                                  ST_FDN_MAT[0][2] * z2r + ST_FDN_MAT[0][3] * z3r + inj_r;
-                w_slot[k][0].im = ST_FDN_MAT[0][0] * z0i + ST_FDN_MAT[0][1] * z1i +
-                                  ST_FDN_MAT[0][2] * z2i + ST_FDN_MAT[0][3] * z3i + inj_i;
-                w_slot[k][1].re = ST_FDN_MAT[1][0] * z0r + ST_FDN_MAT[1][1] * z1r +
-                                  ST_FDN_MAT[1][2] * z2r + ST_FDN_MAT[1][3] * z3r - inj_r;
-                w_slot[k][1].im = ST_FDN_MAT[1][0] * z0i + ST_FDN_MAT[1][1] * z1i +
-                                  ST_FDN_MAT[1][2] * z2i + ST_FDN_MAT[1][3] * z3i - inj_i;
-                w_slot[k][2].re = ST_FDN_MAT[2][0] * z0r + ST_FDN_MAT[2][1] * z1r +
-                                  ST_FDN_MAT[2][2] * z2r + ST_FDN_MAT[2][3] * z3r - inj_i;
-                w_slot[k][2].im = ST_FDN_MAT[2][0] * z0i + ST_FDN_MAT[2][1] * z1i +
-                                  ST_FDN_MAT[2][2] * z2i + ST_FDN_MAT[2][3] * z3i + inj_r;
-                w_slot[k][3].re = ST_FDN_MAT[3][0] * z0r + ST_FDN_MAT[3][1] * z1r +
-                                  ST_FDN_MAT[3][2] * z2r + ST_FDN_MAT[3][3] * z3r + inj_i;
-                w_slot[k][3].im = ST_FDN_MAT[3][0] * z0i + ST_FDN_MAT[3][1] * z1i +
-                                  ST_FDN_MAT[3][2] * z2i + ST_FDN_MAT[3][3] * z3i - inj_r;
+                w_slot[k][0].re = st_flush_denormal(ST_FDN_MAT[0][0] * z0r + ST_FDN_MAT[0][1] * z1r +
+                                                    ST_FDN_MAT[0][2] * z2r + ST_FDN_MAT[0][3] * z3r + inj_r);
+                w_slot[k][0].im = st_flush_denormal(ST_FDN_MAT[0][0] * z0i + ST_FDN_MAT[0][1] * z1i +
+                                                    ST_FDN_MAT[0][2] * z2i + ST_FDN_MAT[0][3] * z3i + inj_i);
+                w_slot[k][1].re = st_flush_denormal(ST_FDN_MAT[1][0] * z0r + ST_FDN_MAT[1][1] * z1r +
+                                                    ST_FDN_MAT[1][2] * z2r + ST_FDN_MAT[1][3] * z3r - inj_r);
+                w_slot[k][1].im = st_flush_denormal(ST_FDN_MAT[1][0] * z0i + ST_FDN_MAT[1][1] * z1i +
+                                                    ST_FDN_MAT[1][2] * z2i + ST_FDN_MAT[1][3] * z3i - inj_i);
+                w_slot[k][2].re = st_flush_denormal(ST_FDN_MAT[2][0] * z0r + ST_FDN_MAT[2][1] * z1r +
+                                                    ST_FDN_MAT[2][2] * z2r + ST_FDN_MAT[2][3] * z3r - inj_i);
+                w_slot[k][2].im = st_flush_denormal(ST_FDN_MAT[2][0] * z0i + ST_FDN_MAT[2][1] * z1i +
+                                                    ST_FDN_MAT[2][2] * z2i + ST_FDN_MAT[2][3] * z3i + inj_r);
+                w_slot[k][3].re = st_flush_denormal(ST_FDN_MAT[3][0] * z0r + ST_FDN_MAT[3][1] * z1r +
+                                                    ST_FDN_MAT[3][2] * z2r + ST_FDN_MAT[3][3] * z3r + inj_i);
+                w_slot[k][3].im = st_flush_denormal(ST_FDN_MAT[3][0] * z0i + ST_FDN_MAT[3][1] * z1i +
+                                                    ST_FDN_MAT[3][2] * z2i + ST_FDN_MAT[3][3] * z3i - inj_r);
 
                 float hw = 0.5f * wet * fdn_bp;
                 amb_lr = hw * (z0r + z1r);
@@ -826,7 +879,8 @@ static void stage_multiband_regulator(SpeakerTuneDsp *dsp,
                                       float inv_n2) {
     if (!cfg->reg_en) {
         for (int b = 0; b < ST_NUM_BAND20; ++b) {
-            dsp->reg_gr_db[b] += dsp->a_reg_rel * (0.0f - dsp->reg_gr_db[b]);
+            dsp->reg_gr_db[b] = st_flush_denormal(
+                dsp->reg_gr_db[b] + dsp->a_reg_rel * (0.0f - dsp->reg_gr_db[b]));
         }
         return;
     }
@@ -964,8 +1018,8 @@ static void synthesize_stft_hop(SpeakerTuneDsp *dsp, const StSharedTables *tbl) 
         dsp->out_tail = (dsp->out_tail + 1) & ST_RING_MASK;
         dsp->out_count++;
 
-        dsp->ola_l[n] = tbl->window[n + ST_FFT_HOP] * dsp->fft_buf[n + ST_FFT_HOP].re;
-        dsp->ola_r[n] = tbl->window[n + ST_FFT_HOP] * dsp->fft_buf[n + ST_FFT_HOP].im;
+        dsp->ola_l[n] = st_flush_denormal(tbl->window[n + ST_FFT_HOP] * dsp->fft_buf[n + ST_FFT_HOP].re);
+        dsp->ola_r[n] = st_flush_denormal(tbl->window[n + ST_FFT_HOP] * dsp->fft_buf[n + ST_FFT_HOP].im);
     }
 
     /* Slide second half of input FIFO to first half */
@@ -1147,6 +1201,8 @@ void st_dsp_process_block(SpeakerTuneDsp *dsp,
         return;
     }
 
+    StDenormalGuard dn_guard = st_denormal_enter();
+
     if (dsp->was_bypass) {
         st_dsp_reset(dsp);
     }
@@ -1184,4 +1240,6 @@ void st_dsp_process_block(SpeakerTuneDsp *dsp,
         out_l[i] = st_clampf(yl * dsp->lim_gain, -ST_HARD_CEIL, ST_HARD_CEIL);
         out_r[i] = st_clampf(yr * dsp->lim_gain, -ST_HARD_CEIL, ST_HARD_CEIL);
     }
+
+    st_denormal_leave(dn_guard);
 }
